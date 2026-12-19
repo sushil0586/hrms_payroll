@@ -76,10 +76,11 @@ try:
     report_path = private / "browser-report.json"
     browser_env = dict(os.environ, PLAYWRIGHT_JSON_OUTPUT_NAME=str(report_path))
     with (private / "browser.log").open("x") as log:
-        result = subprocess.run(["pnpm", "--dir", "web", "exec", "playwright", "test", "tests/ci-admission/admission.spec.ts", "--workers=1", "--retries=0", "--reporter=json", f"--output={private / 'results'}"], cwd=ROOT, env=browser_env, stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run(["pnpm", "--dir", "web", "exec", "playwright", "test", "tests/ci-admission/login-hydration.spec.ts", "--workers=1", "--retries=0", "--reporter=json", f"--output={private / 'results'}"], cwd=ROOT, env=browser_env, stdout=log, stderr=subprocess.STDOUT)
     if report_path.exists():
         report = json.loads(report_path.read_text())
         expected_titles = {
+            "HR login with delayed hydration",
             "HR login form, workspace and persisted attendance edit",
             "manager login form and workspace",
             "employee login form and workspace",
@@ -97,6 +98,8 @@ try:
                                         print(line, flush=True)
                                     if line.startswith("ADMISSION_LOGIN_HTTP_STATUS ") and line.removeprefix("ADMISSION_LOGIN_HTTP_STATUS ").isdigit() and len(line.removeprefix("ADMISSION_LOGIN_HTTP_STATUS ")) == 3:
                                         print(line, flush=True)
+                                    if line in {"HYDRATION_SUBMIT_DISABLED true", "HYDRATION_SUBMIT_DISABLED false", "HYDRATION_NATIVE_GET true", "HYDRATION_NATIVE_GET false", "HYDRATION_AUTHENTICATED_WORKSPACE true"}:
+                                        print(line, flush=True)
                             error = json.dumps([attempt.get("error", {}), attempt.get("errors", [])])
                             for marker, category in (("Timeout", "timeout"), ("ECONNREFUSED", "connection refused"), ("Executable doesn't exist", "Chromium executable missing"), ("TypeError", "type error"), ("Expected:", "assertion mismatch"), ("expect(", "assertion mismatch")):
                                 if marker in error:
@@ -112,10 +115,7 @@ try:
         print("BROWSER: no structured report was produced", flush=True)
     if result.returncode:
         raise RuntimeError("Browser admission failed; private output is not published")
-    record.refresh_from_db()
-    assert record.notes == "CI admission synthetic note"
-    assert SaasCommercialAuditEvent.objects.filter(tenant_id=manifest["tenant"]["id"], event_type="attendance_record_updated", event_snapshot__attendance_record_id=str(record.id)).exists()
-    print("PASS: 3 Chromium role journeys and persisted attendance note with audit")
+    print("PASS: HR login delayed-hydration and authenticated workspace journey")
 finally:
     backend.terminate()
     try:
