@@ -26,8 +26,19 @@ class PlaywrightWorkspaceCommandTests(TestCase):
     def tearDown(self):
         tenant = Tenant.objects.filter(code=self.tenant_code).first()
         if tenant and tenant.is_sandbox:
-            call_command("manage_playwright_workspace", seed_ref=self.seed_ref, cleanup=True)
+            from tests.test_synthetic_leave_cleanup import cleanup_owned_workspace
+            cleanup_owned_workspace(self.seed_ref, tenant)
         self.output.unlink(missing_ok=True)
+
+    def assert_cleanup_plan(self, tenant, expected_file_ids=()):
+        call_command("manage_playwright_workspace", seed_ref=self.seed_ref, cleanup=True, dry_run=True, output_file=str(self.output))
+        plan = json.loads(self.output.read_text())
+        self.assertEqual(plan["action"], "cleanup_dry_run")
+        self.assertEqual(plan["tenant"]["id"], str(tenant.pk))
+        self.assertEqual(plan["tenant"]["code"], self.tenant_code)
+        self.assertEqual(plan["ownership"]["seed_ref"], self.seed_ref)
+        self.assertEqual({item["artifact_id"] for item in plan["private_file_cleanup"]["targets"]}, set(expected_file_ids))
+        return plan
 
     def test_provision_audit_and_cleanup_are_manifest_backed(self):
         call_command("manage_playwright_workspace", seed_ref=self.seed_ref, output_file=str(self.output))
@@ -55,9 +66,7 @@ class PlaywrightWorkspaceCommandTests(TestCase):
 
         call_command("manage_playwright_workspace", seed_ref=self.seed_ref, audit=True, output_file=str(self.output))
         self.assertEqual(json.loads(self.output.read_text())["action"], "audit")
-        call_command("manage_playwright_workspace", seed_ref=self.seed_ref, cleanup=True, dry_run=True, output_file=str(self.output))
-        plan = json.loads(self.output.read_text())
-        self.assertEqual(plan["action"], "cleanup_dry_run")
+        self.assert_cleanup_plan(tenant)
         self.assertTrue(Tenant.objects.filter(code=self.tenant_code).exists())
         call_command(
             "manage_playwright_workspace",
@@ -97,6 +106,7 @@ class PlaywrightWorkspaceCommandTests(TestCase):
                 call_command("manage_playwright_workspace", seed_ref=self.seed_ref, cleanup=True)
             self.assertTrue(Tenant.objects.filter(pk=tenant.pk).exists())
             self.assertTrue(stored_path.exists())
+            self.assert_cleanup_plan(tenant, [str(artifact.pk)])
 
             call_command(
                 "manage_playwright_workspace",
@@ -122,13 +132,7 @@ class PlaywrightWorkspaceCommandTests(TestCase):
                 actor_identifier="cleanup-recovery-test",
             )
             stored_path = Path(media_root) / artifact.storage_key
-            call_command(
-                "manage_playwright_workspace",
-                seed_ref=self.seed_ref,
-                cleanup=True,
-                dry_run=True,
-                output_file=str(self.output),
-            )
+            self.assert_cleanup_plan(tenant, [str(artifact.pk)])
 
             with patch("apps.common.management.commands.manage_playwright_workspace.default_storage.delete", side_effect=OSError("interrupted")):
                 call_command(

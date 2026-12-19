@@ -272,7 +272,8 @@ def test_synthetic_queue_fixture_uses_a_current_working_day(tmp_path):
         call_command("manage_playwright_workspace",seed_ref=seed,output_file=str(tmp_path/'workspace.json'))
     tenant=Tenant.objects.get(code='pw-qa-'+seed)
     assert tenant.leave_requests.get(status='pending').start_date==date(2026,10,26)
-    call_command("manage_playwright_workspace",seed_ref=seed,cleanup=True)
+    from tests.test_synthetic_leave_cleanup import cleanup_owned_workspace
+    cleanup_owned_workspace(seed, tenant)
     assert not Tenant.objects.filter(pk=tenant.pk).exists()
 
 

@@ -60,11 +60,8 @@ def test_owned_teardown_orders_compensations_without_weakening_protection():
 @pytest.mark.django_db(transaction=True)
 def test_owned_cleanup_refuses_a_tenant_with_changed_ownership_marker():
     seed = f"cleanup-{uuid4().hex[:12]}"
-    with redirect_stdout(StringIO()):
-        call_command("manage_playwright_workspace", seed_ref=seed)
-    tenant = Tenant.objects.get(code=f"pw-qa-{seed}")
-    tenant.is_sandbox = False
-    tenant.save(update_fields=["is_sandbox"])
+    # Create an unowned tenant directly; never mutate ownership markers.
+    tenant = Tenant.objects.create(code=f"pw-qa-{seed}", name="Unowned synthetic tenant", is_sandbox=False)
     with pytest.raises(CommandError):
         call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True)
     assert Tenant.objects.filter(pk=tenant.pk).exists()

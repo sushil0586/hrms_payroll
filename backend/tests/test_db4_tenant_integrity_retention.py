@@ -194,8 +194,8 @@ def test_synthetic_teardown_requires_exact_ownership_and_preserves_other_tenants
         with authorized_synthetic_tenant_teardown(tenant_a, expected_owner_email="wrong@playwright.qa.invalid"):
             pass
 
-    with redirect_stdout(StringIO()):
-        call_command("manage_playwright_workspace", seed_ref="db4-test-a", cleanup=True)
+    from tests.test_synthetic_leave_cleanup import cleanup_owned_workspace
+    cleanup_owned_workspace("db4-test-a", tenant_a)
     assert not Tenant.objects.filter(pk=tenant_a.pk).exists()
     assert Tenant.objects.filter(pk=tenant_b_id).exists()
 

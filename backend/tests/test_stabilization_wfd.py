@@ -85,8 +85,8 @@ def test_withdrawn_request_denies_stale_manager_and_preserves_balance(action):
     balance.refresh_from_db()
     assert item.status == "withdrawn"
     assert (balance.reserved_amount, balance.consumed_amount, balance.closing_balance, balance.transactions.count()) == before
-    with redirect_stdout(StringIO()):
-        call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True)
+    from tests.test_synthetic_leave_cleanup import cleanup_owned_workspace
+    cleanup_owned_workspace(seed, tenant)
 
 
 def test_blank_leave_rejection_preserves_pending_request_and_balance():
