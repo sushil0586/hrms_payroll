@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 
 import { AsyncActionButton } from "@/components/patterns/async-action-button";
@@ -14,6 +14,10 @@ type LoginFormProps = {
   demoModeWithoutBackend?: boolean;
 };
 
+const subscribeToHydration = () => () => {};
+const clientReady = () => true;
+const serverNotReady = () => false;
+
 export function LoginForm({ demoModeWithoutBackend = false }: LoginFormProps) {
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
@@ -22,6 +26,7 @@ export function LoginForm({ demoModeWithoutBackend = false }: LoginFormProps) {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<LoginField>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitStage, setSubmitStage] = useState<"authenticating" | "opening">("authenticating");
+  const ready = useSyncExternalStore(subscribeToHydration, clientReady, serverNotReady);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -76,6 +81,7 @@ export function LoginForm({ demoModeWithoutBackend = false }: LoginFormProps) {
 
   return (
     <form className="form-shell-card auth-form-shell" noValidate onSubmit={handleSubmit}>
+      <fieldset disabled={!ready} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
       <div className="form-shell-card__intro">
         <h2 className="section-heading-soft">Sign in</h2>
         <p className="section-copy section-copy-soft">
@@ -165,6 +171,7 @@ export function LoginForm({ demoModeWithoutBackend = false }: LoginFormProps) {
           </div>
         </div>
       ) : null}
+      </fieldset>
     </form>
   );
 }
