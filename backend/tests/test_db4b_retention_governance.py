@@ -1,11 +1,13 @@
 from contextlib import redirect_stdout
 from datetime import date, timedelta
 from io import StringIO
+import json
 
 import pytest
 from celery.exceptions import Retry
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
@@ -190,7 +192,7 @@ def test_erasure_is_governed_and_disabled_by_default(governance_workspace, setti
 
 @pytest.mark.django_db(transaction=True)
 def test_database_scope_and_history_guards_cover_governance_records(governance_workspace):
-    tenant, other, maker, _ = governance_workspace
+    tenant, other, maker, checker = governance_workspace
     entity_other = LegalEntity.objects.get(tenant=other, code="qa-entity")
     with pytest.raises(DatabaseError), transaction.atomic():
         RetentionPolicy.objects.create(
@@ -202,6 +204,19 @@ def test_database_scope_and_history_guards_cover_governance_records(governance_w
     with pytest.raises(DatabaseError), transaction.atomic():
         hold.delete()
 
+    with redirect_stdout(StringIO()), pytest.raises(CommandError, match="Active legal hold"):
+        call_command("manage_playwright_workspace", seed_ref="db4b-a", cleanup=True)
+    assert Tenant.objects.filter(id=tenant.id).exists()
+    release_legal_hold(hold.id, actor=checker, reason="Synthetic preservation obligation ended")
+    dry_run = StringIO()
+    with redirect_stdout(dry_run):
+        call_command("manage_playwright_workspace", seed_ref="db4b-a", cleanup=True, dry_run=True)
+    plan = json.loads(dry_run.getvalue())
+    assert plan["action"] == "cleanup_dry_run"
+    assert plan["tenant"]["id"] == str(tenant.id)
+    assert plan["tenant"]["code"] == tenant.code
+    assert plan["ownership"]["seed_ref"] == "db4b-a"
+    assert not plan["private_file_cleanup"]["targets"]
     with redirect_stdout(StringIO()):
         call_command("manage_playwright_workspace", seed_ref="db4b-a", cleanup=True)
     assert not Tenant.objects.filter(id=tenant.id).exists()

@@ -1,11 +1,12 @@
 """HR-A1: actual bulk API ownership, validation and closed-snapshot protection."""
 from contextlib import redirect_stdout
-from datetime import date
+from datetime import date, timedelta
 from io import StringIO
 from uuid import uuid4
 import pytest
 from django.core.management import call_command
 from django.db import connection
+from django.utils import timezone
 from rest_framework.test import APIClient
 from apps.attendance.models import AttendanceRecord, AttendanceStatus, AttendanceSource
 from apps.attendance.services import reconcile_attendance_period, transition_attendance_close
@@ -175,7 +176,16 @@ def test_assignment_update_rejects_stale_revision_and_writes_one_audit(scope):
     from apps.common.models import SaasCommercialAuditEvent
 
     tenant, _, _, client = scope
-    item = tenant.employee_shift_assignments.select_related("employee", "shift").first()
+    from apps.attendance.models import EmployeeShiftAssignment
+
+    item = EmployeeShiftAssignment.objects.create(
+        tenant=tenant,
+        employee=tenant.employees.get(employee_code="QA-MGR-002"),
+        shift=tenant.shifts.first(),
+        effective_from=timezone.localdate() + timedelta(days=30),
+        effective_to=timezone.localdate() + timedelta(days=60),
+        is_primary=True,
+    )
     revision = item.updated_at.isoformat().replace("+00:00", "Z")
     url = f"/api/v1/hr-admin/employee-shift-assignments/{item.id}/"
     accepted = client.patch(url, {"is_primary": False, "expected_updated_at": revision}, format="json")

@@ -237,6 +237,18 @@ def next_weekday(days_ahead: int, *, avoid_ranges: list[tuple] | None = None):
     return candidate
 
 
+
+def regularizable_riya_record(workspace):
+    """Use a working-day record; unrelated tests must not depend on the weekday run."""
+    original = workspace["riya_today_record"]
+    work_date = next_weekday(0)
+    record, _ = AttendanceRecord.objects.get_or_create(
+        tenant=original.tenant, employee=original.employee, attendance_date=work_date,
+        defaults={"status": AttendanceStatus.PRESENT, "shift": original.shift},
+    )
+    return record
+
+
 def test_next_weekday_rolls_a_weekend_boundary_to_monday():
     with patch.object(timezone, "localdate", return_value=date(2026, 11, 27)):
         assert next_weekday(1) == date(2026, 11, 30)
@@ -14629,11 +14641,7 @@ def test_concurrent_employee_leave_requests_with_one_key_create_one_mutation(api
 def test_attendance_submission_and_manager_rejection_replay_canonical_results(api_client: APIClient, bootstrapped_workspace):
     employee_token = login(api_client, "riya.sharma")
     api_client.credentials(HTTP_AUTHORIZATION=f"Token {employee_token}")
-    record = (
-        AttendanceRecord.objects.filter(employee__employee_code="EMP-0042")
-        .exclude(regularization_requests__status__in=[RegularizationStatus.PENDING, RegularizationStatus.APPROVED])
-        .first()
-    )
+    record = regularizable_riya_record(bootstrapped_workspace)
     assert record is not None
     submit_key = f"dd6a-attendance-{uuid4()}"
     submit_payload = {
@@ -14834,7 +14842,7 @@ def test_employee_cannot_submit_leave_during_probation_when_policy_blocks_it(api
         is_probation_eligible=False,
     )
 
-    start_date = timezone.localdate() + timedelta(days=7)
+    start_date = next_weekday(7)
     response = api_client.post(
         "/api/v1/me/leave-requests/",
         {
@@ -15162,7 +15170,10 @@ def test_employee_leave_request_uses_resolved_branch_policy_assignment(api_clien
         is_active=True,
     )
 
-    start_date = timezone.localdate() + timedelta(days=14)
+    occupied = list(employee.leave_requests.filter(
+        status__in=[LeaveRequestStatus.PENDING, LeaveRequestStatus.APPROVED],
+    ).values_list("start_date", "end_date"))
+    start_date = next_weekday(14, avoid_ranges=occupied)
     response = api_client.post(
         "/api/v1/me/leave-requests/",
         {
@@ -15930,7 +15941,7 @@ def test_employee_cannot_withdraw_pending_leave_within_notice_window(api_client:
         priority=10,
         is_active=True,
     )
-    start_date = timezone.localdate()
+    start_date = next_weekday(0)
     create_response = api_client.post(
         "/api/v1/me/leave-requests/",
         {
@@ -15981,7 +15992,7 @@ def test_employee_cannot_cancel_approved_leave_within_notice_window(api_client: 
 
     employee_token = login(api_client, "riya.sharma")
     api_client.credentials(HTTP_AUTHORIZATION=f"Token {employee_token}")
-    start_date = timezone.localdate()
+    start_date = next_weekday(0)
     create_response = api_client.post(
         "/api/v1/me/leave-requests/",
         {
@@ -16216,14 +16227,15 @@ def test_employee_can_submit_attendance_regularization(api_client: APIClient, bo
     token = login(api_client, "riya.sharma")
     api_client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
 
+    record = regularizable_riya_record(bootstrapped_workspace)
     before_count = AttendanceRegularization.objects.filter(employee__employee_code="EMP-0042").count()
     response = api_client.post(
         "/api/v1/me/attendance-regularizations/",
         {
-            "attendance_record_id": str(bootstrapped_workspace["riya_today_record"].id),
+            "attendance_record_id": str(record.id),
             "requested_status": "absent",
-            "requested_check_in_at": f"{timezone.localdate().isoformat()}T09:05:00+05:30",
-            "requested_check_out_at": f"{timezone.localdate().isoformat()}T18:10:00+05:30",
+            "requested_check_in_at": f"{record.attendance_date.isoformat()}T09:05:00+05:30",
+            "requested_check_out_at": f"{record.attendance_date.isoformat()}T18:10:00+05:30",
             "reason": "Phase 0 API smoke test regularization.",
         },
         format="json",
@@ -16240,7 +16252,7 @@ def test_employee_cannot_submit_regularization_for_locked_attendance_record(api_
     token = login(api_client, "riya.sharma")
     api_client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
 
-    record = bootstrapped_workspace["riya_today_record"]
+    record = regularizable_riya_record(bootstrapped_workspace)
     record.is_locked = True
     record.save(update_fields=["is_locked", "updated_at"])
 
@@ -16249,8 +16261,8 @@ def test_employee_cannot_submit_regularization_for_locked_attendance_record(api_
         {
             "attendance_record_id": str(record.id),
             "requested_status": "absent",
-            "requested_check_in_at": f"{timezone.localdate().isoformat()}T09:05:00+05:30",
-            "requested_check_out_at": f"{timezone.localdate().isoformat()}T18:10:00+05:30",
+            "requested_check_in_at": f"{record.attendance_date.isoformat()}T09:05:00+05:30",
+            "requested_check_out_at": f"{record.attendance_date.isoformat()}T18:10:00+05:30",
             "reason": "Trying to regularize a locked attendance row.",
         },
         format="json",
@@ -16265,7 +16277,7 @@ def test_employee_cannot_submit_duplicate_pending_regularization_for_same_record
     token = login(api_client, "riya.sharma")
     api_client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
 
-    record = bootstrapped_workspace["riya_today_record"]
+    record = regularizable_riya_record(bootstrapped_workspace)
     AttendanceRegularization.objects.create(
         tenant=record.tenant,
         employee=record.employee,
@@ -16281,8 +16293,8 @@ def test_employee_cannot_submit_duplicate_pending_regularization_for_same_record
         {
             "attendance_record_id": str(record.id),
             "requested_status": "absent",
-            "requested_check_in_at": f"{timezone.localdate().isoformat()}T09:05:00+05:30",
-            "requested_check_out_at": f"{timezone.localdate().isoformat()}T18:10:00+05:30",
+            "requested_check_in_at": f"{record.attendance_date.isoformat()}T09:05:00+05:30",
+            "requested_check_out_at": f"{record.attendance_date.isoformat()}T18:10:00+05:30",
             "reason": "Trying to create a duplicate pending regularization.",
         },
         format="json",
@@ -17195,7 +17207,7 @@ def test_manager_regularization_prefers_holiday_over_weekly_off_when_both_match(
 @pytest.mark.django_db
 def test_manager_regularization_uses_resolved_employee_policy_assignment(api_client: APIClient, bootstrapped_workspace):
     employee = Employee.objects.get(employee_code="EMP-0042")
-    attendance_date = timezone.localdate() + timedelta(days=7)
+    attendance_date = next_weekday(7)
 
     department_policy = AttendancePolicy.objects.create(
         tenant=employee.tenant,

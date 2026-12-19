@@ -115,7 +115,7 @@ def test_inclusive_and_open_ended_assignment_resolution(scope):
 
 def test_simultaneous_stale_assignment_updates_have_one_winner_and_one_audit(scope):
     tenant,actor,_=scope
-    employee=tenant.employees.get(employee_code='QA-EMP-001')
+    employee=tenant.employees.get(employee_code='QA-MGR-002')
     item=EmployeeShiftAssignment.objects.create(
         tenant=tenant,
         employee=employee,
