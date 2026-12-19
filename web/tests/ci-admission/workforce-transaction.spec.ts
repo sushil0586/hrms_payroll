@@ -44,9 +44,11 @@ test("employee correction and manager approval", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Manager approvals" })).toBeVisible();
   await page.waitForLoadState("networkidle");
   console.log("WORKFORCE_STAGE manager-workspace-ok");
-  await page.getByLabel("Decision note").fill("CI admission synthetic approval");
+  await page.locator(".mss-selected-review-band").getByRole("button", { name: "Review", exact: true }).click();
+  const review = page.getByRole("dialog");
+  await review.getByLabel("Decision note").fill("CI admission synthetic approval");
   const decision = page.waitForResponse((r) => r.url().endsWith(`/api/manager/attendance-regularizations/${correction.id}/approve`) && r.request().method() === "POST");
-  await page.getByRole("button", { name: "Approve request" }).click();
+  await review.getByRole("button", { name: "Approve request" }).click();
   const approved = await decision;
   console.log(`WORKFORCE_APPROVE_HTTP_STATUS ${approved.status()}`);
   expect(approved.status()).toBe(200);
