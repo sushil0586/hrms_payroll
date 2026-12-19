@@ -73,8 +73,36 @@ try:
         time.sleep(0.25)
     else:
         raise RuntimeError("Isolated API did not start")
+    report_path = private / "browser-report.json"
+    browser_env = dict(os.environ, PLAYWRIGHT_JSON_OUTPUT_NAME=str(report_path))
     with (private / "browser.log").open("x") as log:
-        result = subprocess.run(["pnpm", "--dir", "web", "exec", "playwright", "test", "tests/ci-admission/admission.spec.ts", "--workers=1", "--retries=0", "--reporter=dot", f"--output={private / 'results'}"], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run(["pnpm", "--dir", "web", "exec", "playwright", "test", "tests/ci-admission/admission.spec.ts", "--workers=1", "--retries=0", "--reporter=json", f"--output={private / 'results'}"], cwd=ROOT, env=browser_env, stdout=log, stderr=subprocess.STDOUT)
+    if report_path.exists():
+        report = json.loads(report_path.read_text())
+        expected_titles = {
+            "HR login form, workspace and persisted attendance edit",
+            "manager login form and workspace",
+            "employee login form and workspace",
+        }
+        def summarize_suite(suite):
+            for spec in suite.get("specs", []):
+                if spec.get("title") in expected_titles:
+                    for test in spec.get("tests", []):
+                        print(f"BROWSER: {spec['title']}: {test.get('status', 'unknown')}", flush=True)
+                        for attempt in test.get("results", []):
+                            error = str(attempt.get("error", {}).get("message", ""))
+                            for marker, category in (("Timeout", "timeout"), ("ECONNREFUSED", "connection refused"), ("Executable doesn't exist", "Chromium executable missing"), ("Expected:", "assertion mismatch")):
+                                if marker in error:
+                                    print(f"BROWSER FAILURE CATEGORY: {category}", flush=True)
+                                    break
+            for child in suite.get("suites", []):
+                summarize_suite(child)
+        for suite in report.get("suites", []):
+            summarize_suite(suite)
+        if report.get("errors"):
+            print("BROWSER: runner reported a startup or global error; private diagnostics unavailable after runner teardown", flush=True)
+    else:
+        print("BROWSER: no structured report was produced", flush=True)
     if result.returncode:
         raise RuntimeError("Browser admission failed; private output is not published")
     record.refresh_from_db()
