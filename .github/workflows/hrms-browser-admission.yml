@@ -58,10 +58,24 @@ jobs:
       - run: pnpm --dir web exec playwright install --with-deps chromium
       - name: Run isolated admission
         shell: bash
+        env:
+          ADMISSION_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          ADMISSION_REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: |
           set -euo pipefail
+          pg_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$ADMISSION_POSTGRES_CONTAINER")
+          redis_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$ADMISSION_REDIS_CONTAINER")
+          python -c 'import ipaddress,sys; [ipaddress.IPv4Address(x) for x in sys.argv[1:]]' "$pg_ip" "$redis_ip"
+          cleanup_firewall() {
+            sudo iptables -D OUTPUT -d "$pg_ip" -p tcp --dport 5432 -j ACCEPT || true
+            sudo iptables -D OUTPUT -d "$redis_ip" -p tcp --dport 6379 -j ACCEPT || true
+            sudo iptables -D OUTPUT ! -d 127.0.0.0/8 -j REJECT || true
+            sudo ip6tables -D OUTPUT ! -d ::1/128 -j REJECT || true
+          }
+          trap cleanup_firewall EXIT
           sudo iptables -I OUTPUT 1 ! -d 127.0.0.0/8 -j REJECT
-          trap 'sudo iptables -D OUTPUT ! -d 127.0.0.0/8 -j REJECT; sudo ip6tables -D OUTPUT ! -d ::1/128 -j REJECT || true' EXIT
+          sudo iptables -I OUTPUT 1 -d "$pg_ip" -p tcp --dport 5432 -j ACCEPT
+          sudo iptables -I OUTPUT 1 -d "$redis_ip" -p tcp --dport 6379 -j ACCEPT
           sudo ip6tables -I OUTPUT 1 ! -d ::1/128 -j REJECT
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
           python scripts/hrms_ci_browser_admission.py
