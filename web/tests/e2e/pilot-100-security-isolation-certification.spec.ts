@@ -130,7 +130,7 @@ test.describe.serial("P100-11 security and isolation certification", () => {
       await expect(page.getByText(/could not load the current workspace|live workspace load failed/i)).toHaveCount(0);
     }
 
-    const baseUrl = process.env.PLAYWRIGHT_BASE_URL ?? "https://hrms.accerio.in";
+    const baseUrl = process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3100";
     await page.context().addCookies([
       {
         name: "hrms_access_token",

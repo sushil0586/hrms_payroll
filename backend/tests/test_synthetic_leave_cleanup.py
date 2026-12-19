@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from datetime import date
 from decimal import Decimal
 from io import StringIO
+import json
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,27 @@ from django.db.models.deletion import ProtectedError
 from apps.leave_management.models import LeaveBalanceTransaction
 from apps.leave_management.year_end_services import append_leave_ledger_movement
 from apps.tenants.models import Tenant
+
+
+def cleanup_owned_workspace(seed, tenant):
+    """Delete only the exact synthetic tenant after inspecting its dry-run plan."""
+    tenant_id = str(tenant.pk)
+    output = StringIO()
+    with redirect_stdout(output):
+        call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True, dry_run=True)
+    plan = json.loads(output.getvalue())
+    assert plan["action"] == "cleanup_dry_run"
+    assert plan["tenant"]["id"] == tenant_id
+    assert plan["tenant"]["code"] == f"pw-qa-{seed}"
+    assert plan["ownership"]["seed_ref"] == seed
+    assert not plan["private_file_cleanup"]["targets"]
+    output = StringIO()
+    with redirect_stdout(output):
+        call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True)
+    result = json.loads(output.getvalue())
+    assert result["tenant"]["id"] == tenant_id
+    assert result["verified_absent"]
+    assert not Tenant.objects.filter(pk=tenant.pk).exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -30,8 +52,7 @@ def test_owned_teardown_orders_compensations_without_weakening_protection():
     with pytest.raises(ProtectedError):
         LeaveBalanceTransaction.objects.filter(pk=source.pk).delete()
     assert LeaveBalanceTransaction.objects.filter(pk=reversal.pk).exists()
-    with redirect_stdout(StringIO()):
-        call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True)
+    cleanup_owned_workspace(seed, tenant)
     assert not Tenant.objects.filter(pk=tenant.pk).exists()
     assert not LeaveBalanceTransaction.objects.filter(pk__in=[source.pk, reversal.pk]).exists()
 
@@ -85,5 +106,4 @@ def test_stale_manager_decision_is_validation_error_and_preserves_withdrawal(act
     balance.refresh_from_db()
     assert item.status == "withdrawn"
     assert (balance.reserved_amount, balance.consumed_amount, balance.closing_balance, balance.transactions.count()) == before
-    with redirect_stdout(StringIO()):
-        call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True)
+    cleanup_owned_workspace(seed, tenant)

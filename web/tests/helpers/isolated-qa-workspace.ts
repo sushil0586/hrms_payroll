@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -69,25 +69,28 @@ export async function cleanupIsolatedQaWorkspace(workspace: IsolatedQaWorkspace 
         failed: files?.failed?.length ?? 0, artifact_ids: files?.targets?.map(item => item.artifact_id) ?? [] },
     }, null, 2) });
   }
+  await runWorkspaceCommand(["--seed-ref", workspace.seedRef, "--cleanup", "--dry-run", "--output-file", workspace.manifestPath]);
+  const plan = JSON.parse(await readFile(workspace.manifestPath, "utf8"));
+  await retainCleanup("workspace-cleanup-dry-run", plan);
+  if (plan.action !== "cleanup_dry_run" || plan.tenant?.code !== workspace.manifest.tenant.code
+    || plan.tenant?.id !== workspace.manifest.tenant.id || plan.ownership?.seed_ref !== workspace.seedRef) {
+    throw new Error(`Workspace cleanup plan was not ownership verified: ${workspace.seedRef}`);
+  }
+  await runWorkspaceCommand([
+    "--seed-ref", workspace.seedRef,
+    "--cleanup",
+    "--confirm-private-file-delete",
+    "--output-file", workspace.manifestPath,
+  ]);
+  const cleanup = JSON.parse(await readFile(workspace.manifestPath, "utf8"));
+  await retainCleanup("workspace-cleanup-result", cleanup);
+  if (cleanup.tenant?.id !== workspace.manifest.tenant.id || !cleanup.verified_absent) throw new Error(`Workspace cleanup was not verified: ${workspace.seedRef}`);
+  await rm(workspace.manifestPath, { force: true });
   try {
-    await runWorkspaceCommand(["--seed-ref", workspace.seedRef, "--cleanup", "--dry-run", "--output-file", workspace.manifestPath]);
-    const plan = JSON.parse(await readFile(workspace.manifestPath, "utf8"));
-    await retainCleanup("workspace-cleanup-dry-run", plan);
-    if (plan.action !== "cleanup_dry_run" || plan.tenant?.code !== workspace.manifest.tenant.code
-      || plan.tenant?.id !== workspace.manifest.tenant.id || plan.ownership?.seed_ref !== workspace.seedRef) {
-      throw new Error(`Workspace cleanup plan was not ownership verified: ${workspace.seedRef}`);
-    }
-    await runWorkspaceCommand([
-      "--seed-ref", workspace.seedRef,
-      "--cleanup",
-      "--confirm-private-file-delete",
-      "--output-file", workspace.manifestPath,
-    ]);
-    const cleanup = JSON.parse(await readFile(workspace.manifestPath, "utf8"));
-    await retainCleanup("workspace-cleanup-result", cleanup);
-    if (cleanup.tenant?.id !== workspace.manifest.tenant.id || !cleanup.verified_absent) throw new Error(`Workspace cleanup was not verified: ${workspace.seedRef}`);
-  } finally {
-    await rm(workspace.tempDir, { recursive: true, force: true });
+    await rmdir(workspace.tempDir);
+  } catch (error) {
+    // Other evidence may share the directory and must remain untouched.
+    if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error;
   }
 }
 
