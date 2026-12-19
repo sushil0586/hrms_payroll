@@ -1,0 +1,107 @@
+"""Bounded, synthetic-only GitHub browser admission. Raw artifacts stay on runner."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+assert os.environ.get("GITHUB_ACTIONS") == "true"
+assert os.environ.get("DJANGO_SETTINGS_MODULE") == "config.settings.base"
+assert os.environ.get("POSTGRES_HOST") == "127.0.0.1"
+assert os.environ.get("POSTGRES_DB") == "hrms_ci_admission"
+assert os.environ.get("POSTGRES_USER") == "hrms_ci_admission"
+assert os.environ.get("REDIS_URL") == "redis://127.0.0.1:6379/0"
+assert os.environ.get("HRMS_API_BASE_URL") == "http://127.0.0.1:8999/api/v1"
+assert os.environ.get("PLAYWRIGHT_BASE_URL") == "http://127.0.0.1:3100"
+assert os.environ.get("HRMS_ENABLE_DEMO_DATA") == "false"
+for key in ("HRMS_NOTIFICATION_PROCESSOR_ENABLED", "HRMS_PAYROLL_PROVIDER_WORKER_ENABLED", "HRMS_PAYROLL_LIVE_RAILS_ENABLED"):
+    assert os.environ.get(key) == "false"
+assert os.environ.get("DJANGO_EMAIL_BACKEND") == "django.core.mail.backends.locmem.EmailBackend"
+private = Path(os.environ["RUNNER_TEMP"]) / ("hrms-admission-" + uuid.uuid4().hex)
+private.mkdir(mode=0o700)
+os.environ["DJANGO_SECRET_KEY"] = secrets.token_urlsafe(48)
+os.environ["HRMS_ADMISSION_PASSWORD"] = secrets.token_urlsafe(32)
+os.environ["HRMS_MEDIA_ROOT"] = str(private / "media")
+os.environ["HRMS_ADMISSION_MANIFEST"] = str(private / "workspace.json")
+os.environ["PLAYWRIGHT_BROWSERS_PATH"] = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / ".cache/ms-playwright"))
+sys.path.insert(0, str(ROOT / "backend"))
+import django  # noqa: E402
+
+django.setup()
+from django.core.management import call_command  # noqa: E402
+from django.db import connection  # noqa: E402
+from apps.attendance.models import AttendanceRecord, AttendanceRegularization  # noqa: E402
+from apps.common.models import SaasCommercialAuditEvent  # noqa: E402
+from apps.tenants.models import Tenant  # noqa: E402
+
+with connection.cursor() as cursor:
+    cursor.execute("select current_database(), current_user, current_schema(), inet_server_port()")
+    assert cursor.fetchone() == ("hrms_ci_admission", "hrms_ci_admission", "public", 5432)
+    cursor.execute("select count(*) from information_schema.tables where table_schema = 'public'")
+    assert cursor.fetchone()[0] == 0
+assert connection.vendor == "postgresql"
+with (private / "migrate.log").open("x") as log, contextlib.redirect_stdout(log):
+    call_command("migrate", interactive=False, verbosity=0)
+with (private / "check.log").open("x") as log, contextlib.redirect_stdout(log):
+    call_command("check")
+seed = "ciadmit-" + uuid.uuid4().hex[:12]
+manifest_path = Path(os.environ["HRMS_ADMISSION_MANIFEST"])
+with (private / "provision.log").open("x") as log, contextlib.redirect_stdout(log):
+    call_command("manage_playwright_workspace", seed_ref=seed, password=os.environ["HRMS_ADMISSION_PASSWORD"], output_file=str(manifest_path))
+manifest_path.chmod(0o600)
+manifest = json.loads(manifest_path.read_text())
+assert manifest["tenant"]["code"] == f"pw-qa-{seed}"
+record = AttendanceRegularization.objects.get(pk=manifest["fixtures"]["attendance_regularization_id"], tenant_id=manifest["tenant"]["id"]).attendance_record
+manifest["admission_attendance_id"] = str(record.id)
+manifest_path.write_text(json.dumps(manifest))
+backend_log = (private / "backend.log").open("x")
+backend = subprocess.Popen([sys.executable, "backend/manage.py", "runserver", "127.0.0.1:8999", "--noreload"], cwd=ROOT, stdout=backend_log, stderr=subprocess.STDOUT)
+try:
+    for _ in range(120):
+        assert backend.poll() is None
+        with socket.socket() as sock:
+            sock.settimeout(0.2)
+            if sock.connect_ex(("127.0.0.1", 8999)) == 0:
+                break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("Isolated API did not start")
+    with (private / "browser.log").open("x") as log:
+        result = subprocess.run(["pnpm", "--dir", "web", "exec", "playwright", "test", "tests/ci-admission/admission.spec.ts", "--workers=1", "--retries=0", "--reporter=dot", f"--output={private / 'results'}"], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise RuntimeError("Browser admission failed; private output is not published")
+    record.refresh_from_db()
+    assert record.notes == "CI admission synthetic note"
+    assert SaasCommercialAuditEvent.objects.filter(tenant_id=manifest["tenant"]["id"], event_type="attendance_record_updated", event_snapshot__attendance_record_id=str(record.id)).exists()
+    print("PASS: 3 Chromium role journeys and persisted attendance note with audit")
+finally:
+    backend.terminate()
+    try:
+        backend.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        backend.kill()
+        backend.wait()
+    backend_log.close()
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True, dry_run=True)
+    plan = json.loads(output.getvalue())
+    assert plan["action"] == "cleanup_dry_run"
+    assert plan["tenant"]["id"] == manifest["tenant"]["id"]
+    assert plan["tenant"]["code"] == manifest["tenant"]["code"]
+    assert plan["ownership"]["seed_ref"] == seed
+    assert not plan["private_file_cleanup"]["targets"]
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        call_command("manage_playwright_workspace", seed_ref=seed, cleanup=True)
+    outcome = json.loads(output.getvalue())
+    assert outcome["tenant"]["id"] == manifest["tenant"]["id"] and outcome["verified_absent"]
+    assert not Tenant.objects.filter(pk=manifest["tenant"]["id"]).exists()
+    print("PASS: ownership-verified exact-tenant cleanup, zero private file targets")

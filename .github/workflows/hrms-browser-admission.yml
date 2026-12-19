@@ -1,0 +1,67 @@
+name: HRMS bounded browser admission
+on:
+  push:
+    branches: [hrms-rc-00d2-harness]
+  workflow_dispatch:
+
+jobs:
+  admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: hrms_ci_admission
+          POSTGRES_USER: hrms_ci_admission
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hrms_ci_admission -d hrms_ci_admission"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.base
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      POSTGRES_DB: hrms_ci_admission
+      POSTGRES_USER: hrms_ci_admission
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: '5432'
+      REDIS_URL: redis://127.0.0.1:6379/0
+      DJANGO_EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+      HRMS_NOTIFICATION_PROCESSOR_ENABLED: 'false'
+      HRMS_PAYROLL_PROVIDER_WORKER_ENABLED: 'false'
+      HRMS_PAYROLL_LIVE_RAILS_ENABLED: 'false'
+      HRMS_API_BASE_URL: http://127.0.0.1:8999/api/v1
+      HRMS_ENABLE_DEMO_DATA: 'false'
+      PLAYWRIGHT_BASE_URL: http://127.0.0.1:3100
+      NEXT_TELEMETRY_DISABLED: '1'
+      NO_PROXY: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.0.0'
+      - run: python -m pip install -r backend/requirements/local.txt
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web exec playwright install --with-deps chromium
+      - name: Run isolated admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo iptables -I OUTPUT 1 ! -d 127.0.0.0/8 -j REJECT
+          trap 'sudo iptables -D OUTPUT ! -d 127.0.0.0/8 -j REJECT; sudo ip6tables -D OUTPUT ! -d ::1/128 -j REJECT || true' EXIT
+          sudo ip6tables -I OUTPUT 1 ! -d ::1/128 -j REJECT
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          python scripts/hrms_ci_browser_admission.py
