@@ -14,7 +14,10 @@ async function signIn(page: Page, role: string) {
   console.log("ADMISSION_STAGE login-submit");
   const response = page.waitForResponse((r) => r.url().endsWith("/api/auth/login") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await response).status()).toBe(200);
+  const loginStatus = (await response).status();
+  console.log(`ADMISSION_LOGIN_HTTP_STATUS ${loginStatus}`);
+  expect(loginStatus).toBe(200);
+  console.log("ADMISSION_STAGE login-response-ok");
   await expect(page).not.toHaveURL(/\/login/, { timeout: 30000 });
   console.log("ADMISSION_STAGE login-complete");
 }

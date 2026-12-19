@@ -90,10 +90,12 @@ try:
                     for test in spec.get("tests", []):
                         print(f"BROWSER: {spec['title']}: {test.get('status', 'unknown')}", flush=True)
                         for attempt in test.get("results", []):
-                            allowed_stages = {"login-open", "login-fill", "login-submit", "login-complete", "hr-workspace", "attendance-patch"}
+                            allowed_stages = {"login-open", "login-fill", "login-submit", "login-response-ok", "login-complete", "hr-workspace", "attendance-patch"}
                             for item in attempt.get("stdout", []):
                                 for line in item.get("text", "").splitlines():
                                     if line.startswith("ADMISSION_STAGE ") and line.removeprefix("ADMISSION_STAGE ") in allowed_stages:
+                                        print(line, flush=True)
+                                    if line.startswith("ADMISSION_LOGIN_HTTP_STATUS ") and line.removeprefix("ADMISSION_LOGIN_HTTP_STATUS ").isdigit() and len(line.removeprefix("ADMISSION_LOGIN_HTTP_STATUS ")) == 3:
                                         print(line, flush=True)
                             error = json.dumps([attempt.get("error", {}), attempt.get("errors", [])])
                             for marker, category in (("Timeout", "timeout"), ("ECONNREFUSED", "connection refused"), ("Executable doesn't exist", "Chromium executable missing"), ("TypeError", "type error"), ("Expected:", "assertion mismatch"), ("expect(", "assertion mismatch")):
