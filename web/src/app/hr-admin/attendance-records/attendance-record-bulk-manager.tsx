@@ -1,5 +1,7 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
+import { formatAttendanceDateTime } from "@/lib/ui/attendance-date-time";
+import { formatWorkspaceDate } from "@/lib/ui/date-time-format";
 
 import { attendanceRecordToFormValue } from "@/app/hr-admin/attendance-records/form-values";
 import { HrAdminActionModal } from "@/components/patterns/hr-admin-action-modal";
@@ -49,20 +51,15 @@ function getErrorMessage(payload: unknown) {
   return String((payload as Record<string, unknown>).detail || "Unable to run bulk attendance action.");
 }
 
-function formatDateTime(value: string | null) {
+function formatDateTime(value: string | null, timeZone?: string) {
   if (!value) return "Not marked";
-  return new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Kolkata",
-  }).format(new Date(value));
+  if (!timeZone) return "Company timezone unavailable";
+  try { return formatAttendanceDateTime(value, timeZone); }
+  catch { return "Company timezone unavailable"; }
 }
 
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-    timeZone: "Asia/Kolkata",
-  }).format(new Date(`${value}T00:00:00+05:30`));
+  return formatWorkspaceDate(value, "UTC");
 }
 
 function formatLabel(value: string) {
@@ -370,8 +367,8 @@ export function AttendanceRecordBulkManager({
             <details className="record-card" open>
               <summary>Timing</summary>
               <div className="detail-grid">
-                <div className="detail-row"><span className="detail-label">Check in</span><span className="detail-value">{formatDateTime(selectedItem.check_in_at)}</span></div>
-                <div className="detail-row"><span className="detail-label">Check out</span><span className="detail-value">{formatDateTime(selectedItem.check_out_at)}</span></div>
+                <div className="detail-row"><span className="detail-label">Check in</span><span className="detail-value">{formatDateTime(selectedItem.check_in_at, recordOptions.timezone)}</span></div>
+                <div className="detail-row"><span className="detail-label">Check out</span><span className="detail-value">{formatDateTime(selectedItem.check_out_at, recordOptions.timezone)}</span></div>
                 <div className="detail-row"><span className="detail-label">Work duration</span><span className="detail-value">{selectedItem.work_duration_hours}</span></div>
                 <div className="detail-row"><span className="detail-label">Overtime</span><span className="detail-value">{selectedItem.overtime_hours}</span></div>
                 <div className="detail-row"><span className="detail-label">Early exit</span><span className="detail-value">{selectedItem.early_exit_minutes} minutes</span></div>
@@ -423,7 +420,7 @@ export function AttendanceRecordBulkManager({
             compact
             cancelHref={queueHref({ editRecord: undefined })}
             successHref={queueHref({ editRecord: undefined })}
-            initialValue={attendanceRecordToFormValue(modalEditRecord)}
+            initialValue={attendanceRecordToFormValue(modalEditRecord, recordOptions.timezone)}
             itemId={modalEditRecord.id}
             options={recordOptions}
             onSaved={async () => { const ok=await onReconcile(); if(ok) onCloseEdit(); return ok; }}

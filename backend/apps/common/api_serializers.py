@@ -4780,6 +4780,7 @@ class HrAdminAttendanceRecordWriteSerializer(serializers.Serializer):
 
 
 class HrAdminAttendanceOperationOptionsSerializer(serializers.Serializer):
+    timezone = serializers.CharField()
     attendance_statuses = HrAdminEnumOptionSerializer(many=True)
     attendance_sources = HrAdminEnumOptionSerializer(many=True)
     regularization_statuses = HrAdminEnumOptionSerializer(many=True)

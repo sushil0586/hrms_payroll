@@ -2107,6 +2107,7 @@ function getDemoData<T>(path: string): T {
   };
 
   const demoHrAdminAttendanceOperationOptions: HrAdminAttendanceOperationOptions = {
+    timezone: "Asia/Kolkata",
     attendance_statuses: [
       { value: "present", label: "Present" },
       { value: "absent", label: "Absent" },
