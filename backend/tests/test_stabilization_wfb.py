@@ -2,6 +2,7 @@
 from datetime import date,timedelta
 import json
 import pytest
+from ci_database_identity import expected_database_identity
 from django.db import connection
 from apps.attendance.models import ShiftRosterTemplate,EmployeeShiftAssignment,ShiftRosterRollout,ShiftRosterRolloutItem
 from apps.attendance.services import _resolve_shift_from_assignment,preview_shift_roster_template_rollout
@@ -12,7 +13,7 @@ URL='/api/v1/hr-admin/shift-roster-templates/'
 
 def test_current_postgresql_identity(record_property):
  with connection.cursor() as c:c.execute('SELECT current_database(),current_user,current_schema(),inet_server_port(),version()');v=c.fetchone()
- assert connection.vendor=='postgresql' and v[:4]==('test_hrms_wfb','hrms_qa','public',55491)
+ assert connection.vendor=='postgresql' and v[:4]==expected_database_identity(('test_hrms_wfb','hrms_qa','public',55491))
  record_property('database_identity',json.dumps(v))
 
 @pytest.mark.parametrize('offset,off',[(-1,False),(0,False),(1,False),(2,True),(4,True),(5,False),(7,True)])

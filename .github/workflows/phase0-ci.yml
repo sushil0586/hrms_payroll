@@ -88,6 +88,7 @@ jobs:
           --health-retries 10
     env:
       DJANGO_SETTINGS_MODULE: config.settings.base
+      HRMS_CI_DATABASE_IDENTITY: "1"
       DJANGO_SECRET_KEY: ci-base-secret
       DJANGO_ALLOWED_HOSTS: testserver,localhost,127.0.0.1
       POSTGRES_DB: hrms_ci

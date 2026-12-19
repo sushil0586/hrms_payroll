@@ -5,6 +5,7 @@ from threading import Barrier
 from unittest.mock import patch
 import json
 import pytest
+from ci_database_identity import expected_database_identity
 from django.db import connection, close_old_connections
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -30,7 +31,7 @@ def events(item):return SaasCommercialAuditEvent.objects.filter(tenant=item.tena
 
 def test_current_postgresql_identity(record_property):
     with connection.cursor() as q:q.execute('select current_database(),current_user,current_schema(),inet_server_port(),version()');v=q.fetchone()
-    assert connection.vendor=='postgresql' and v[:4]==('test_hrms_wfb1','hrms_qa','public',55492)
+    assert connection.vendor=='postgresql' and v[:4]==expected_database_identity(('test_hrms_wfb1','hrms_qa','public',55492))
     record_property('database_identity',json.dumps(v))
 
 def test_cancel_retains_original_window_excludes_resolution_conflicts_and_replay(scope,record_property):
