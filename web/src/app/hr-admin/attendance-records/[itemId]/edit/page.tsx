@@ -28,7 +28,7 @@ export default async function HrAdminEditAttendanceRecordPage({ params }: PagePr
         actions={<Link className="button button--secondary" href="/hr-admin/attendance-records">Back to attendance records</Link>}
         pills={["Single-row correction", "Lock-state control", "Queue-linked editing"]}
       />
-      <AttendanceRecordForm initialValue={attendanceRecordToFormValue(itemResult.data)} options={optionsResult.data} itemId={itemId} />
+      <AttendanceRecordForm initialValue={attendanceRecordToFormValue(itemResult.data, optionsResult.data.timezone)} options={optionsResult.data} itemId={itemId} />
     </main>
   );
 }

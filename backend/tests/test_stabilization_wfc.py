@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import json
 import pytest
+from ci_database_identity import expected_database_identity
 from django.db import connection,close_old_connections
 from rest_framework.test import APIClient
 from apps.attendance.models import AttendanceRecord,AttendanceRegularization,AttendancePeriodClose
@@ -31,7 +32,7 @@ def manager_client(manager):
 
 def test_current_postgresql_identity(record_property):
  with connection.cursor() as q:q.execute('select current_database(),current_user,current_schema(),inet_server_port(),version()');v=q.fetchone()
- assert connection.vendor=='postgresql' and v[:4]==('test_hrms_wfc','hrms_qa','public',55493);record_property('observed_identity',json.dumps(v))
+ assert connection.vendor=='postgresql' and v[:4]==expected_database_identity(('test_hrms_wfc','hrms_qa','public',55493));record_property('observed_identity',json.dumps(v))
 
 def test_locked_approval_is_rejected_without_history_mutation(scope):
  tenant,employee,manager,record,item=pending(scope);AttendanceRecord.objects.filter(pk=record.pk).update(is_locked=True)

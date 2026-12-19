@@ -2,6 +2,7 @@
 from datetime import date,time
 import json
 import pytest
+from ci_database_identity import expected_database_identity
 from django.db import connection
 from apps.attendance.models import Shift,EmployeeShiftAssignment
 from apps.attendance.services import resolve_employee_work_day
@@ -11,7 +12,7 @@ pytestmark=pytest.mark.django_db(transaction=True)
 def test_observed_disposable_postgresql_test_identity(record_property):
     with connection.cursor() as q:
         q.execute('select current_database(),current_user,current_schema(),inet_server_port(),version()');identity=q.fetchone()
-    assert connection.vendor=='postgresql' and identity[:4]==('test_hrms_shift_pilot','hrms_pilot','public',55469)
+    assert connection.vendor=='postgresql' and identity[:4]==expected_database_identity(('test_hrms_shift_pilot','hrms_pilot','public',55469))
     record_property('observed_database_identity',json.dumps(identity))
 
 @pytest.mark.parametrize('day,kind,off',[(12,'temporary_override',False),(10,'weekly_rotation',False),(15,'weekly_rotation',True),(26,'fixed',False)])

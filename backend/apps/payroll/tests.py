@@ -1,8 +1,11 @@
 from types import SimpleNamespace
+from contextlib import redirect_stdout
+from io import StringIO
 from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.db import OperationalError
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
@@ -18,7 +21,11 @@ from apps.payroll.models import (
     PayrollFrequency,
     PayrollInputSnapshot,
     PayrollInputSnapshotStatus,
+    PayrollOutputArtifact,
     PayrollOutputArtifactKind,
+    PayrollOutputBatch,
+    PayrollRunCalculation,
+    PayrollRunReview,
     PayrollOutputBatchStatus,
     PayrollPeriod,
     PayrollPeriodStatus,
@@ -300,7 +307,7 @@ class FakeArtifactQuerySet(list):
         return self[0] if self else None
 
 
-class PayrollPayslipRenderModelTests(SimpleTestCase):
+class PayrollPayslipRenderModelTests(TestCase):
     def artifact(self, *, line_snapshot, totals_snapshot=None, config_snapshot=None, input_snapshot=None):
         return SimpleNamespace(
             id="artifact-1",
@@ -758,70 +765,51 @@ class PayrollPayslipRenderModelTests(SimpleTestCase):
         self.assertEqual(summary["mismatch_count"], 1)
         self.assertEqual(summary["mismatches"][0]["field"], "payslip_artifact")
 
-    def test_publish_blocks_when_output_reconciliation_fails(self):
-        employee = SimpleNamespace(employee_code="E001", __str__=lambda self: "Anika Rao")
-        payslip = SimpleNamespace(
-            kind=PayrollOutputArtifactKind.PAYSLIP,
-            employee=employee,
-            employee_id="employee-1",
-            title="Payslip - Anika Rao",
-            totals_snapshot={
-                "gross_earnings": "100000.00",
-                "employee_deductions": "12500.00",
-                "employer_contributions": "12000.00",
-                "net_pay": "87500.00",
-            },
+    def _mismatched_output_batch(self, status):
+        # A persisted synthetic graph exercises the real row lock and status checks.
+        # Evidence freshness is a separate guard, isolated in the tests below.
+        with redirect_stdout(StringIO()):
+            call_command("manage_playwright_workspace", seed_ref="payroll-reconciliation")
+        tenant = Tenant.objects.get(code="pw-qa-payroll-reconciliation")
+        employee = tenant.employees.get(employee_code="QA-EMP-001")
+        run = tenant.payroll_runs.first()
+        run.status = PayrollRunStatus.LOCKED
+        run.save(update_fields=["status", "updated_at"])
+        calculation = PayrollRunCalculation.objects.create(tenant=tenant, payroll_run=run, status=PayrollCalculationStatus.COMPLETED, calculated_at=timezone.now())
+        review = PayrollRunReview.objects.create(
+            tenant=tenant, payroll_run=run, calculation=calculation, status=PayrollReviewStatus.LOCKED, locked_at=timezone.now(),
         )
-        register = SimpleNamespace(
-            kind=PayrollOutputArtifactKind.REGISTER,
-            created_at=1,
-            line_snapshot=[{
-                "employee_code": "E001",
-                "gross_earnings": "100000.00",
-                "employee_deductions": "12500.00",
-                "employer_contributions": "12000.00",
-                "net_pay": "87000.00",
-            }],
+        batch = PayrollOutputBatch.objects.create(tenant=tenant, payroll_run=run, review=review, status=status)
+        totals = {"gross_earnings": "100000.00", "employee_deductions": "12500.00",
+                  "employer_contributions": "12000.00", "net_pay": "87500.00"}
+        PayrollOutputArtifact.objects.create(
+            tenant=tenant, payroll_run=run, review=review, output_batch=batch, employee=employee,
+            kind=PayrollOutputArtifactKind.PAYSLIP, artifact_key="synthetic-payslip",
+            title="Synthetic payslip", totals_snapshot=totals,
         )
-        batch = SimpleNamespace(
-            status=PayrollOutputBatchStatus.GENERATED,
-            review=SimpleNamespace(status=PayrollReviewStatus.LOCKED),
-            payroll_run=SimpleNamespace(status=PayrollRunStatus.LOCKED),
-            artifacts=FakeArtifactQuerySet([payslip, register]),
+        PayrollOutputArtifact.objects.create(
+            tenant=tenant, payroll_run=run, review=review, output_batch=batch,
+            kind=PayrollOutputArtifactKind.REGISTER, artifact_key="synthetic-register",
+            title="Synthetic register", line_snapshot=[{**totals, "employee_code": employee.employee_code, "net_pay": "87000.00"}],
         )
+        return batch
 
+    @patch("apps.payroll.services._validate_output_batch_evidence_current")
+    def test_publish_blocks_when_output_reconciliation_fails(self, validate_evidence):
+        batch = self._mismatched_output_batch(PayrollOutputBatchStatus.GENERATED)
         with self.assertRaisesRegex(PayrollOutputError, "reconciliation failed"):
             publish_payroll_output_batch(batch)
+        validate_evidence.assert_called_once()
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, PayrollOutputBatchStatus.GENERATED)
+        self.assertIsNone(batch.published_at)
 
-    def test_finance_handoff_blocks_when_output_reconciliation_fails(self):
-        employee = SimpleNamespace(employee_code="E001", __str__=lambda self: "Anika Rao")
-        payslip = SimpleNamespace(
-            kind=PayrollOutputArtifactKind.PAYSLIP,
-            employee=employee,
-            employee_id="employee-1",
-            title="Payslip - Anika Rao",
-            totals_snapshot={
-                "gross_earnings": "100000.00",
-                "employee_deductions": "12500.00",
-                "employer_contributions": "12000.00",
-                "net_pay": "87500.00",
-            },
-        )
-        register = SimpleNamespace(
-            kind=PayrollOutputArtifactKind.REGISTER,
-            created_at=1,
-            line_snapshot=[{
-                "employee_code": "E001",
-                "gross_earnings": "100000.00",
-                "employee_deductions": "12500.00",
-                "employer_contributions": "12000.00",
-                "net_pay": "87000.00",
-            }],
-        )
-        batch = SimpleNamespace(
-            status=PayrollOutputBatchStatus.PUBLISHED,
-            artifacts=FakeArtifactQuerySet([payslip, register]),
-        )
-
+    @patch("apps.payroll.services._validate_output_batch_evidence_current")
+    def test_finance_handoff_blocks_when_output_reconciliation_fails(self, validate_evidence):
+        batch = self._mismatched_output_batch(PayrollOutputBatchStatus.PUBLISHED)
         with self.assertRaisesRegex(PayrollFinanceHandoffError, "reconciliation failed"):
             generate_payroll_finance_handoff(batch)
+        validate_evidence.assert_called_once()
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, PayrollOutputBatchStatus.PUBLISHED)
+        self.assertFalse(batch.finance_handoffs.exists())

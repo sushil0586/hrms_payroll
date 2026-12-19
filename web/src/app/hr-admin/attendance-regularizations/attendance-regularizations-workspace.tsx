@@ -1,5 +1,7 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+
 import { useCallback, useSyncExternalStore } from "react";
 import { ActionFeedbackReceipt } from "@/components/patterns/action-feedback-receipt";
 
@@ -27,6 +29,7 @@ function href(query: RegularizationQuery) {
 export function AttendanceRegularizationsWorkspace({ initialData, initialQuery, regularizationStatusOptions, attendanceStatusOptions, canReviewRegularizations }: {
   initialData: Data; initialQuery: RegularizationQuery; regularizationStatusOptions: HrAdminEnumOption[]; attendanceStatusOptions: HrAdminEnumOption[]; canReviewRegularizations: boolean;
 }) {
+  const historyRevision = useSearchParams().toString();
   const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
   const request = useCallback(async (query: RegularizationQuery, signal: AbortSignal) => {
     const response = await fetch(`/api/hr-admin/attendance-regularizations/workspace?${new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store", signal });
@@ -36,7 +39,7 @@ export function AttendanceRegularizationsWorkspace({ initialData, initialQuery, 
   }, []);
   const resource = useScopedWorkspaceResource({ initialData, initialQuery, request,
     resolveQuery: (query, data) => ({ ...query, page: data.page, page_size: data.page_size, reviewRegularization: data.reviewItem?.id ?? "" }),
-    historyHref: (query) => href(query), readHistoryQuery: fromLocation,
+    historyHref: (query) => href(query), readHistoryQuery: fromLocation, historyRevision,
     fallbackError: "Attendance regularizations could not be updated. The last confirmed queue is still shown.",
   });
   const query = resource.query;

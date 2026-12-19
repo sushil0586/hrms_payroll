@@ -1,5 +1,7 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+
 import { useCallback, useSyncExternalStore } from "react";
 import { ActionFeedbackReceipt } from "@/components/patterns/action-feedback-receipt";
 
@@ -38,6 +40,7 @@ export function AttendanceRecordsWorkspace({ initialData, initialQuery, workbenc
   initialData: Data; initialQuery: AttendanceRecordsQuery; workbenchOptions: HrAdminAttendanceWorkbenchOptions;
   recordOptions: HrAdminAttendanceOperationOptions; canManageRecords: boolean;
 }) {
+  const historyRevision = useSearchParams().toString();
   const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
   const request = useCallback(async (query: AttendanceRecordsQuery, signal: AbortSignal) => {
     const response = await fetch(`/api/hr-admin/attendance-records/workspace?${new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store", signal });
@@ -49,7 +52,7 @@ export function AttendanceRecordsWorkspace({ initialData, initialQuery, workbenc
   const resource = useScopedWorkspaceResource({
     initialData, initialQuery, request,
     resolveQuery: (query, data) => ({ ...query, page: data.page, page_size: data.page_size, editRecord: data.editRecord?.id ?? "" }),
-    historyHref: (query) => href(query), readHistoryQuery: fromLocation,
+    historyHref: (query) => href(query), readHistoryQuery: fromLocation, historyRevision,
     fallbackError: "Attendance records could not be updated. The last confirmed queue is still shown.",
   });
   const query = resource.query;

@@ -854,6 +854,7 @@ export type HrAdminAttendanceRecordBulkActionInput = {
 };
 
 export type HrAdminAttendanceOperationOptions = {
+  timezone?: string;
   attendance_statuses: HrAdminEnumOption[];
   attendance_sources: HrAdminEnumOption[];
   regularization_statuses: HrAdminEnumOption[];

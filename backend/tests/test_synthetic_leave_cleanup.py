@@ -77,8 +77,10 @@ def test_stale_manager_decision_is_validation_error_and_preserves_withdrawal(act
     before = (balance.reserved_amount, balance.consumed_amount, balance.closing_balance, balance.transactions.count())
     client.force_authenticate(manager.membership.user)
     response = client.post(f"/api/v1/manager/leave-requests/{item.id}/{action}/", {"comment": "Stale decision must be rejected"}, format="json")
-    assert response.status_code == 400, response.data
-    assert "already been resolved" in str(response.data)
+    # Withdrawal closes the workflow step, so the former approver no longer
+    # has current decision scope. Do not disclose the resolved request.
+    assert response.status_code == 404, response.data
+    assert response.data["detail"] == "Leave request not found for manager scope."
     item.refresh_from_db()
     balance.refresh_from_db()
     assert item.status == "withdrawn"

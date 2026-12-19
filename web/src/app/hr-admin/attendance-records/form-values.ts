@@ -1,12 +1,13 @@
+import { attendanceInstantToInput } from "@/lib/ui/attendance-date-time";
 import type { HrAdminAttendanceRecord, HrAdminAttendanceRecordWriteInput } from "@/lib/types";
 
-export function attendanceRecordToFormValue(item: HrAdminAttendanceRecord): HrAdminAttendanceRecordWriteInput {
+export function attendanceRecordToFormValue(item: HrAdminAttendanceRecord, timeZone?: string): HrAdminAttendanceRecordWriteInput {
   return {
     status: item.status,
     source: item.source,
     shift_id: item.shift_id,
-    check_in_at: item.check_in_at ? item.check_in_at.slice(0, 16) : null,
-    check_out_at: item.check_out_at ? item.check_out_at.slice(0, 16) : null,
+    check_in_at: timeZone ? attendanceInstantToInput(item.check_in_at, timeZone) : null,
+    check_out_at: timeZone ? attendanceInstantToInput(item.check_out_at, timeZone) : null,
     work_duration_hours: item.work_duration_hours,
     overtime_hours: item.overtime_hours,
     late_minutes: item.late_minutes,

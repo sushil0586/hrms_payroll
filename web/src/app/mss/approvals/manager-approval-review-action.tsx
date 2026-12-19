@@ -1,4 +1,6 @@
 "use client";
+import { formatAttendanceDateTime } from "@/lib/ui/attendance-date-time";
+import { formatWorkspaceDate } from "@/lib/ui/date-time-format";
 import { focusActionTrigger } from "@/lib/ui/focus-action-trigger";
 
 
@@ -22,6 +24,7 @@ type Props =
   | {
       canDecide: boolean;
       item: AttendanceRegularizationItem;
+      timeZone: string;
       kind: "attendance";
       state: "live" | "demo";
       variant?: "primary" | "secondary" | "ghost";
@@ -227,6 +230,7 @@ function LeaveReviewModal({
 
 function AttendanceReviewModal({
   canDecide,
+  timeZone,
   item,
   onClose,
   state,
@@ -234,6 +238,7 @@ function AttendanceReviewModal({
 }: {
   canDecide: boolean;
   item: AttendanceRegularizationItem;
+  timeZone: string;
   onClose: () => void;
   state: "live" | "demo";
   onReconcile?: () => Promise<boolean>;
@@ -256,7 +261,7 @@ function AttendanceReviewModal({
             </article>
             <article>
               <span>Attendance date</span>
-              <strong>{formatDate(item.attendance_date)}</strong>
+              <strong>{formatWorkspaceDate(item.attendance_date, timeZone)}</strong>
               <small>{titleCase(item.status)}</small>
             </article>
             <article>
@@ -267,15 +272,17 @@ function AttendanceReviewModal({
           </div>
 
           <section className="ess-modal-section">
-            <h3>Correction context</h3>
+            <h3>Correction context</h3><p className="muted">Times: {timeZone} (company timezone).</p>
             <div className="detail-grid">
               <DetailRow label="Employee" value={`${item.employee_name || "Unknown"} (${item.employee_code || "N/A"})`} />
-              <DetailRow label="Attendance date" value={formatDate(item.attendance_date)} />
+              <DetailRow label="Attendance date" value={formatWorkspaceDate(item.attendance_date, timeZone)} />
               <DetailRow label="Current status" value={titleCase(item.current_status)} />
               <DetailRow label="Requested status" value={titleCase(item.requested_status)} />
-              <DetailRow label="Actual check-in" value={formatDateTime(item.actual_check_in_at)} />
-              <DetailRow label="Requested check-in" value={formatDateTime(item.requested_check_in_at)} />
-              <DetailRow label="Applied at" value={formatDateTime(item.applied_at)} />
+              <DetailRow label="Actual check-in" value={formatAttendanceDateTime(item.actual_check_in_at, timeZone)} />
+              <DetailRow label="Requested check-in" value={formatAttendanceDateTime(item.requested_check_in_at, timeZone)} />
+              <DetailRow label="Actual check-out" value={formatAttendanceDateTime(item.actual_check_out_at, timeZone)} />
+              <DetailRow label="Requested check-out" value={formatAttendanceDateTime(item.requested_check_out_at, timeZone)} />
+              <DetailRow label="Applied at" value={formatAttendanceDateTime(item.applied_at, timeZone)} />
               <DetailRow label="Reason" value={item.reason || "No reason provided."} />
             </div>
           </section>
@@ -312,7 +319,7 @@ export function ManagerApprovalReviewAction(props: Props) {
         props.kind === "leave" ? (
           <LeaveReviewModal canDecide={props.canDecide} item={props.item} onClose={() => setIsOpen(false)} onReconcile={props.onReconcile} state={props.state} />
         ) : (
-          <AttendanceReviewModal canDecide={props.canDecide} item={props.item} onClose={() => setIsOpen(false)} onReconcile={props.onReconcile} state={props.state} />
+          <AttendanceReviewModal timeZone={props.timeZone} canDecide={props.canDecide} item={props.item} onClose={() => setIsOpen(false)} onReconcile={props.onReconcile} state={props.state} />
         ),
         document.body,
       )

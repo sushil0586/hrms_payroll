@@ -17517,6 +17517,7 @@ class HrAdminAttendanceOperationOptionsView(HrAdminContextMixin, APIView):
             return response.Response({"detail": "No active employee context found."}, status=status.HTTP_404_NOT_FOUND)
         self.require_tenant_permission(employee.tenant, "attendance.view")
         payload = {
+            "timezone": employee.tenant.timezone or "UTC",
             "attendance_statuses": [{"value": value, "label": label} for value, label in AttendanceStatus.choices],
             "attendance_sources": [{"value": value, "label": label} for value, label in AttendanceSource.choices],
             "regularization_statuses": [{"value": value, "label": label} for value, label in AttendanceRegularization._meta.get_field("status").choices],

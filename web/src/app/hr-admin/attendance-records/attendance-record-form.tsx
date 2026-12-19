@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useActionFeedback } from "@/components/patterns/action-feedback-provider";
 import { rememberActionSuccess } from "@/components/patterns/action-feedback-receipt";
 import { mutationErrorMessage } from "@/lib/ui/api-error-message";
+import { attendanceInputToUtc } from "@/lib/ui/attendance-date-time";
 
 import { FormSection } from "@/components/patterns/form-section";
 import type {
@@ -31,6 +32,10 @@ function selectOptions(items: Array<{ id: string; name: string }>) {
   ];
 }
 
+const subscribeToHydration = () => () => {};
+const clientReady = () => true;
+const serverNotReady = () => false;
+
 export function AttendanceRecordForm({ initialValue, options, itemId, cancelHref, successHref = "/hr-admin/attendance-records", compact = false, onSaved, onCancel }: Props) {
   const router = useRouter();
   const [formValue, setFormValue] = useState(initialValue);
@@ -39,6 +44,7 @@ export function AttendanceRecordForm({ initialValue, options, itemId, cancelHref
   const submittingRef = useRef(false);
   const feedback = useActionFeedback();
   const [accepted, setAccepted] = useState(false);
+  const ready = useSyncExternalStore(subscribeToHydration, clientReady, serverNotReady);
 
   function update<Key extends keyof HrAdminAttendanceRecordWriteInput>(key: Key, value: HrAdminAttendanceRecordWriteInput[Key]) {
     setFormValue((current) => ({ ...current, [key]: value }));
@@ -53,14 +59,34 @@ export function AttendanceRecordForm({ initialValue, options, itemId, cancelHref
     setError("");
     setIsSubmitting(true);
     let response: Response;
+    if (!options.timezone) {
+      setError("Company timezone is unavailable. Reload the page or contact HR.");
+      setIsSubmitting(false);
+      submittingRef.current = false;
+      return;
+    }
+    let checkIn: string | null | undefined;
+    let checkOut: string | null | undefined;
+    try {
+      checkIn = formValue.check_in_at === initialValue.check_in_at
+        ? undefined : formValue.check_in_at ? attendanceInputToUtc(formValue.check_in_at, options.timezone) : null;
+      checkOut = formValue.check_out_at === initialValue.check_out_at
+        ? undefined : formValue.check_out_at ? attendanceInputToUtc(formValue.check_out_at, options.timezone) : null;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Check the company timezone and attendance times.");
+      setIsSubmitting(false);
+      submittingRef.current = false;
+      return;
+    }
     try {
       response = await fetch(`/api/hr-admin/attendance-records/${itemId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...formValue,
-          check_in_at: formValue.check_in_at ? new Date(formValue.check_in_at).toISOString() : null,
-          check_out_at: formValue.check_out_at ? new Date(formValue.check_out_at).toISOString() : null,
+          // Omit unchanged fields to retain the original instant and precision.
+          check_in_at: checkIn,
+          check_out_at: checkOut,
         }),
       });
     } catch {
@@ -102,11 +128,12 @@ export function AttendanceRecordForm({ initialValue, options, itemId, cancelHref
 
   return (
     <form className={`section form-layout-modern attendance-record-form${compact ? " attendance-record-form--modal" : ""}`} onSubmit={handleSubmit}>
+      <fieldset disabled={!ready} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
       <section className="form-shell-card">
         <div className="form-shell-card__header">
           <div>
             <h2>Edit attendance record</h2>
-            <p className="section-copy">Adjust operational values, source assumptions, and lock state for a single day-level attendance row.</p>
+            <p className="section-copy">Adjust operational values, source assumptions, and lock state for a single day-level attendance row. Times use {options.timezone || "the company timezone"}.</p>
           </div>
           <div className="form-shell-card__meta">
             <span className="queue-summary-chip"><strong>{formValue.status}</strong> status</span>
@@ -146,6 +173,7 @@ export function AttendanceRecordForm({ initialValue, options, itemId, cancelHref
           </div>
         </div>
       </section>
+      </fieldset>
     </form>
   );
 }

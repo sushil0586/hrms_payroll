@@ -22,6 +22,7 @@ type Options<Data, Query> = {
   resolveQuery?: (requestedQuery: Query, data: Data) => Query;
   historyHref?: (query: Query, data: Data) => string;
   readHistoryQuery?: () => Query;
+  historyRevision?: string;
   onApplied?: (query: Query, data: Data, reason: ScopedLoadReason) => void;
   onUnauthorized?: () => void;
   fallbackError: string;
@@ -49,6 +50,7 @@ export function useScopedWorkspaceResource<Data, Query>({
   resolveQuery,
   historyHref,
   readHistoryQuery,
+  historyRevision,
   onApplied,
   onUnauthorized,
   fallbackError,
@@ -109,16 +111,25 @@ export function useScopedWorkspaceResource<Data, Query>({
     }
   }, [fallbackError, historyHref, onApplied, onUnauthorized, request, resolveQuery]);
 
+  // Next can restore a cached server tree whose initial query predates a local
+  // pushState entry. Reconcile the framework URL revision with the live URL;
+  // a popstate listener on the previous (now unmounted) owner cannot do this.
+  const lastHistoryRevision = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!readHistoryQuery) return;
+    if (historyRevision !== undefined && lastHistoryRevision.current !== historyRevision) {
+      lastHistoryRevision.current = historyRevision;
+      void load(readHistoryQuery(), "none", "history");
+    }
     const restore = () => {
       void load(readHistoryQuery(), "none", "history");
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [load, readHistoryQuery]);
+  }, [load, readHistoryQuery, historyRevision]);
 
   useEffect(() => () => {
+    lastHistoryRevision.current = undefined;
     requestVersion.current += 1;
     activeRequest.current?.abort();
   }, []);
