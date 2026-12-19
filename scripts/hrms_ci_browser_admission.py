@@ -1,5 +1,6 @@
 """Bounded, synthetic-only GitHub browser admission. Raw artifacts stay on runner."""
 import contextlib
+from datetime import date, datetime, timezone
 import io
 import json
 import os
@@ -64,6 +65,12 @@ manifest_path.write_text(json.dumps(manifest))
 backend_log = (private / "backend.log").open("x")
 backend = subprocess.Popen([sys.executable, "backend/manage.py", "runserver", "127.0.0.1:8999", "--noreload"], cwd=ROOT, stdout=backend_log, stderr=subprocess.STDOUT)
 try:
+    assert record.tenant_id == uuid.UUID(manifest["tenant"]["id"])
+    assert record.employee_id == uuid.UUID(manifest["credentials"]["employee"]["employee_id"])
+    admission_record = AttendanceRecord.objects.create(
+        tenant=record.tenant, employee=record.employee, attendance_date=date(2028, 2, 9),
+        status="absent", source="system", shift=record.shift, source_payload=record.source_payload,
+    )
     for _ in range(120):
         assert backend.poll() is None
         with socket.socket() as sock:
@@ -76,10 +83,11 @@ try:
     report_path = private / "browser-report.json"
     browser_env = dict(os.environ, PLAYWRIGHT_JSON_OUTPUT_NAME=str(report_path))
     with (private / "browser.log").open("x") as log:
-        result = subprocess.run(["pnpm", "--dir", "web", "exec", "playwright", "test", "tests/ci-admission/login-hydration.spec.ts", "--workers=1", "--retries=0", "--reporter=json", f"--output={private / 'results'}"], cwd=ROOT, env=browser_env, stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run(["pnpm", "--dir", "web", "exec", "playwright", "test", "tests/ci-admission/workforce-transaction.spec.ts", "--workers=1", "--retries=0", "--reporter=json", f"--output={private / 'results'}"], cwd=ROOT, env=browser_env, stdout=log, stderr=subprocess.STDOUT)
     if report_path.exists():
         report = json.loads(report_path.read_text())
         expected_titles = {
+            "employee correction and manager approval",
             "HR login with delayed hydration",
             "HR login form, workspace and persisted attendance edit",
             "manager login form and workspace",
@@ -100,6 +108,11 @@ try:
                                         print(line, flush=True)
                                     if line in {"HYDRATION_SUBMIT_DISABLED true", "HYDRATION_SUBMIT_DISABLED false", "HYDRATION_NATIVE_GET true", "HYDRATION_NATIVE_GET false", "HYDRATION_AUTHENTICATED_WORKSPACE true"}:
                                         print(line, flush=True)
+                                    if line in {"WORKFORCE_STAGE employee-login-ok", "WORKFORCE_STAGE employee-workspace-ok", "WORKFORCE_STAGE correction-submitted", "WORKFORCE_STAGE manager-login-ok", "WORKFORCE_STAGE manager-workspace-ok", "WORKFORCE_STAGE correction-approved"}:
+                                        print(line, flush=True)
+                                    for prefix in ("WORKFORCE_SUBMIT_HTTP_STATUS ", "WORKFORCE_APPROVE_HTTP_STATUS "):
+                                        if line.startswith(prefix) and len(line.removeprefix(prefix)) == 3 and line.removeprefix(prefix).isdigit():
+                                            print(line, flush=True)
                             error = json.dumps([attempt.get("error", {}), attempt.get("errors", [])])
                             for marker, category in (("Timeout", "timeout"), ("ECONNREFUSED", "connection refused"), ("Executable doesn't exist", "Chromium executable missing"), ("TypeError", "type error"), ("Expected:", "assertion mismatch"), ("expect(", "assertion mismatch")):
                                 if marker in error:
@@ -115,7 +128,14 @@ try:
         print("BROWSER: no structured report was produced", flush=True)
     if result.returncode:
         raise RuntimeError("Browser admission failed; private output is not published")
-    print("PASS: HR login delayed-hydration and authenticated workspace journey")
+    correction = AttendanceRegularization.objects.get(tenant_id=record.tenant_id, attendance_record_id=admission_record.id, reason="CI admission synthetic correction")
+    admission_record.refresh_from_db()
+    assert correction.status == "approved" and correction.manager_comment == "CI admission synthetic approval"
+    assert correction.employee_id == admission_record.employee_id and admission_record.is_regularized
+    assert correction.requested_check_in_at == admission_record.check_in_at == datetime(2028, 2, 9, 3, 30, tzinfo=timezone.utc)
+    assert correction.requested_check_out_at == admission_record.check_out_at == datetime(2028, 2, 9, 11, 30, tzinfo=timezone.utc)
+    assert SaasCommercialAuditEvent.objects.filter(tenant_id=record.tenant_id, event_type="attendance_regularization_approved", actor_identifier=manifest["credentials"]["manager"]["username"], event_snapshot__attendance_regularization_id=str(correction.id)).exists()
+    print("PASS: PostgreSQL correction approved, attendance UTC instants and manager audit verified")
 finally:
     backend.terminate()
     try:
