@@ -108,7 +108,7 @@ try:
                                         print(line, flush=True)
                                     if line in {"HYDRATION_SUBMIT_DISABLED true", "HYDRATION_SUBMIT_DISABLED false", "HYDRATION_NATIVE_GET true", "HYDRATION_NATIVE_GET false", "HYDRATION_AUTHENTICATED_WORKSPACE true"}:
                                         print(line, flush=True)
-                                    if line in {"WORKFORCE_STAGE employee-login-ok", "WORKFORCE_STAGE employee-workspace-ok", "WORKFORCE_STAGE correction-submitted", "WORKFORCE_STAGE manager-login-ok", "WORKFORCE_STAGE manager-workspace-ok", "WORKFORCE_STAGE correction-approved"}:
+                                    if line in {"WORKFORCE_STAGE employee-login-ok", "WORKFORCE_STAGE employee-workspace-ok", "WORKFORCE_STAGE correction-dialog-open", "WORKFORCE_STAGE correction-fields-entered", "WORKFORCE_STAGE correction-submitted", "WORKFORCE_STAGE manager-login-ok", "WORKFORCE_STAGE manager-workspace-ok", "WORKFORCE_STAGE correction-approved"}:
                                         print(line, flush=True)
                                     for prefix in ("WORKFORCE_SUBMIT_HTTP_STATUS ", "WORKFORCE_APPROVE_HTTP_STATUS "):
                                         if line.startswith(prefix) and len(line.removeprefix(prefix)) == 3 and line.removeprefix(prefix).isdigit():
