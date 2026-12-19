@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "next/navigation";
 import { HrAdminActionModal } from "@/components/patterns/hr-admin-action-modal";
 import { PaginationBar } from "@/components/patterns/pagination-bar";
 import { WorkspaceFilterForm } from "@/components/patterns/workspace-filter-form";
@@ -21,12 +22,26 @@ function readQuery(): Query { const p = new URLSearchParams(window.location.sear
 function readModal(): Modal { const p = new URLSearchParams(window.location.search); const id = p.get("editLeaveAssignment") || ""; return id ? { mode: "edit", id } : p.get("leaveAssignmentModal") === "create" ? { mode: "create", id: "" } : { mode: "", id: "" }; }
 
 export function LeavePolicyAssignmentsWorkspace({ initialData, initialQuery, options, canManagePolicies, initialModal }: { initialData: HrAdminLeavePolicyAssignmentListResponse; initialQuery: Query; options: HrAdminPolicyWorkbenchOptions; canManagePolicies: boolean; initialModal: Modal }) {
+  const historySearch = useSearchParams().toString();
   const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
   const [modal, setModal] = useState(initialModal); const [draft, setDraft] = useState(initialQuery);
   const request = useCallback(async (query: Query, signal: AbortSignal) => { const p = new URLSearchParams({ q: query.q, status: query.status, scope: query.scope, risk: query.risk, page: String(query.page), page_size: String(query.page_size) }); const response = await fetch(`/api/hr-admin/leave-policy-assignments/workspace?${p}`, { cache: "no-store", signal }); const payload = await response.json().catch(() => ({})); if (!response.ok || !Array.isArray(payload.items)) throw new ScopedResourceError(typeof payload.detail === "string" ? payload.detail : "Leave assignments could not be updated.", response.status); return payload as HrAdminLeavePolicyAssignmentListResponse; }, []);
   const resource = useScopedWorkspaceResource({ initialData, initialQuery, request, historyHref: href, readHistoryQuery: readQuery, resolveQuery: (q, d) => ({ ...q, page: d.page, page_size: d.page_size }), onApplied: q => setDraft(q), fallbackError: "Leave assignments could not be updated. The last confirmed page is still shown." });
+  const { query: committedQuery, load: restoreQuery } = resource;
+  const restoredSearchRef = useRef(historySearch);
+  useEffect(() => {
+    // Next may restore a cached route after its former popstate listener is gone.
+    // Reconcile the committed URL once per transition, including modal context.
+    if (restoredSearchRef.current === historySearch) return;
+    restoredSearchRef.current = historySearch;
+    setModal(readModal());
+    const restored = readQuery();
+    if (JSON.stringify(restored) !== JSON.stringify(committedQuery)) {
+      void restoreQuery(restored, "none", "history");
+    }
+  }, [historySearch, restoreQuery, committedQuery]);
   useEffect(() => { const restore = () => setModal(readModal()); window.addEventListener("popstate", restore); return () => window.removeEventListener("popstate", restore); }, []);
-  const writeModal = (next: Modal) => { const url = new URL(window.location.href); url.searchParams.delete("leaveAssignmentModal"); url.searchParams.delete("editLeaveAssignment"); if (next.mode === "create") url.searchParams.set("leaveAssignmentModal", "create"); if (next.mode === "edit") url.searchParams.set("editLeaveAssignment", next.id); window.history.pushState(window.history.state, "", `${url.pathname}${url.search}`); setModal(next); };
+  const writeModal = (next: Modal) => { const url = new URL(window.location.href); url.searchParams.delete("leaveAssignmentModal"); url.searchParams.delete("editLeaveAssignment"); if (next.mode === "create") url.searchParams.set("leaveAssignmentModal", "create"); if (next.mode === "edit") url.searchParams.set("editLeaveAssignment", next.id); window.history.pushState(null, "", `${url.pathname}${url.search}`); setModal(next); };
   const reconcile = useCallback(async () => { const result = await resource.load(resource.query, "none"); if (result.ok) writeModal({ mode: "", id: "" }); return result.ok; }, [resource]);
   const apply = (event: FormEvent) => { event.preventDefault(); void resource.load({ ...draft, page: 1 }); };
   const d = resource.data; const pages = d.total_pages ?? Math.max(1, Math.ceil(d.total_count / d.page_size)); const editItem = modal.mode === "edit" ? d.items.find(item => item.id === modal.id) ?? null : null;
