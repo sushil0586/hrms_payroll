@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
+import { attendanceInputToUtc, formatAttendanceDateTime } from "@/lib/ui/attendance-date-time";
 import { WorkspaceCalendar } from "@/components/patterns/workspace-calendar";
 import { EssFields } from "../ess-profile-summary";
 
@@ -69,28 +70,6 @@ function formatDate(value: string | null) {
   if (!value) return "Not available";
   const [year, month, day] = value.slice(0, 10).split("-");
   return `${day} ${monthNames[Number(month) - 1]} ${year}`;
-}
-
-// Assemble numeric parts ourselves: Safari's locale punctuation/day-period text
-// differs from Node ICU and otherwise causes React hydration to discard the tree.
-function attendanceTimestamp(value: string | null | undefined, zone: string) {
-  if (!value) return "Not recorded";
-  const instant = new Date(value);
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(instant).map((part) => [part.type, part.value]));
-  const wall = new Date(0);
-  wall.setUTCFullYear(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
-  wall.setUTCHours(Number(parts.hour), Number(parts.minute), 0, 0);
-  const offset = Math.round((wall.getTime() - Math.floor(instant.getTime() / 60_000) * 60_000) / 60_000);
-  const absolute = Math.abs(offset);
-  const offsetLabel = offset === 0 ? "UTC" : `UTC${offset < 0 ? "-" : "+"}${String(Math.floor(absolute / 60)).padStart(2, "0")}:${String(absolute % 60).padStart(2, "0")}`;
-  return `${parts.day.padStart(2, "0")} ${monthNames[Number(parts.month) - 1]} ${parts.year}, ${parts.hour.padStart(2, "0")}:${parts.minute.padStart(2, "0")} ${offsetLabel}`;
-}
-
-function formatDateTime(value: string | null | undefined) {
-  return attendanceTimestamp(value, "UTC");
 }
 
 const calendarStatusCode: Record<string, string> = { present: "P", absent: "A", half_day: "½", late: "L", remote: "R", weekly_off: "Off", holiday: "H", on_leave: "Lv", unknown: "?" };
@@ -219,7 +198,7 @@ function AttendanceDecisionCard({ item }: { item: AttendanceRegularizationItem }
   );
 }
 
-function AttendanceTimeline({ item }: { item: AttendanceRegularizationItem }) {
+function AttendanceTimeline({ item, timeZone }: { item: AttendanceRegularizationItem; timeZone: string }) {
   const hasDecision = Boolean(item.resolved_at || item.manager_comment || item.rejection_reason || item.status !== "pending");
   const approvalSteps = item.approval_steps ?? [];
   const timeline = [
@@ -258,7 +237,7 @@ function AttendanceTimeline({ item }: { item: AttendanceRegularizationItem }) {
           <span className="leave-timeline__dot" aria-hidden="true" />
           <span>
             <strong>{step.label}</strong>
-            <small>{formatDateTime(step.when)}</small>
+            <small>{formatAttendanceDateTime(step.when, timeZone)}</small>
             <em>{step.detail}</em>
           </span>
         </li>
@@ -272,9 +251,11 @@ function AttendanceRegularizationModal({
   isDemo,
   onClose,
   initialRecordId,
+  timeZone,
   onSubmitted,
 }: {
   initialRecordId?: string;
+  timeZone: string;
   onSubmitted: () => void;
   attendanceRecords: EssAttendanceRecordOption[];
   isDemo: boolean;
@@ -293,7 +274,7 @@ function AttendanceRegularizationModal({
   const submittingRef = useRef(false);
   const selectedRecord = attendanceRecords.find((record) => record.id === selectedRecordId) ?? null;
   const selectedPayrollImpact = selectedRecord?.derivation_summary?.payroll_impact;
-  const hasTimeOrderRisk = Boolean(checkIn && checkOut && new Date(`${checkOut}Z`) < new Date(`${checkIn}Z`));
+  const hasTimeOrderRisk = Boolean(checkIn && checkOut && checkOut < checkIn);
   const isSubmitBlocked = submitting || !attendanceRecords.length || Boolean(selectedRecord?.is_locked) || !reason.trim() || hasTimeOrderRisk;
 
   function clearFieldError(field: AttendanceRegularizationField) {
@@ -309,12 +290,21 @@ function AttendanceRegularizationModal({
     submittingRef.current = true;
     setFeedback(null);
     setFieldErrors({});
+    const conversionErrors: FieldErrors<AttendanceRegularizationField> = {};
+    const convert = (value: string, field: "requested_check_in_at" | "requested_check_out_at") => {
+      if (!value) return null;
+      try { return attendanceInputToUtc(value, timeZone); }
+      catch (error) { conversionErrors[field] = error instanceof Error ? error.message : "Check the company timezone and requested time."; return null; }
+    };
+    const checkInUtc = convert(checkIn, "requested_check_in_at");
+    const checkOutUtc = convert(checkOut, "requested_check_out_at");
     const nextErrors: FieldErrors<AttendanceRegularizationField> = {
       attendance_record_id: requireValue(selectedRecordId, "Select the attendance day that needs correction."),
       requested_check_in_at: requestedStatus !== "absent" ? requireValue(checkIn, "Enter the requested check-in.") : undefined,
-      requested_check_out_at: (requestedStatus !== "absent" ? requireValue(checkOut, "Enter the requested check-out.") : undefined) || validateDateOrder(checkIn ? `${checkIn}Z` : "", checkOut ? `${checkOut}Z` : "", "Requested check-out cannot be earlier than requested check-in."),
+      requested_check_out_at: (requestedStatus !== "absent" ? requireValue(checkOut, "Enter the requested check-out.") : undefined) || validateDateOrder(checkInUtc || "", checkOutUtc || "", "Requested check-out cannot be earlier than requested check-in."),
       reason: requireText(reason, "Enter the reason for this attendance correction."),
     };
+    Object.assign(nextErrors, conversionErrors);
     if (selectedRecord?.is_locked) {
       nextErrors.attendance_record_id = "This attendance record is locked. Contact HR before payroll close.";
     }
@@ -336,8 +326,8 @@ function AttendanceRegularizationModal({
     const requestPayload = {
       attendance_record_id: String(formData.get("attendance_record_id") ?? ""),
       requested_status: String(formData.get("requested_status") ?? "present"),
-      requested_check_in_at: checkIn ? `${checkIn}Z` : null,
-      requested_check_out_at: checkOut ? `${checkOut}Z` : null,
+      requested_check_in_at: checkInUtc,
+      requested_check_out_at: checkOutUtc,
       reason: String(formData.get("reason") ?? ""),
     };
     const mutationScope = "ess.attendance.regularization.submit";
@@ -388,7 +378,7 @@ function AttendanceRegularizationModal({
       className="accerio-dialog"
       explicitTabOrder
       closeHref="/ess/attendance"
-      description="Choose the day, explain the correction and submit for approval. Requested times use UTC, regardless of your browser timezone."
+      description={`Choose the day, explain the correction and submit for approval. Enter requested times in ${timeZone} (company timezone). For overnight work, use the next date for check-out.`}
       eyebrow="ESS attendance"
       labelledBy="ess-attendance-regularize-modal"
       onClose={onClose}
@@ -504,7 +494,7 @@ function AttendanceRegularizationModal({
   );
 }
 
-function AttendanceDetailModal({ item, onClose }: { item: AttendanceRegularizationItem; onClose: () => void }) {
+function AttendanceDetailModal({ item, onClose, timeZone }: { item: AttendanceRegularizationItem; onClose: () => void; timeZone: string }) {
   return (
     <HrAdminActionModal
       className="accerio-dialog"
@@ -519,18 +509,18 @@ function AttendanceDetailModal({ item, onClose }: { item: AttendanceRegularizati
         <AttendanceDecisionCard item={item} />
         <section className="ess-modal-section">
           <h3 className="section-heading-soft">Timeline</h3>
-          <AttendanceTimeline item={item} />
+          <AttendanceTimeline item={item} timeZone={timeZone} />
         </section>
         <section className="ess-modal-section">
-          <h3 className="section-heading-soft">Correction details</h3>
+          <h3 className="section-heading-soft">Correction details</h3><p className="muted">Times: {timeZone} (company timezone).</p>
           <div className="detail-grid">
             <DetailRow label="Attendance date" value={formatDate(item.attendance_date)} />
             <DetailRow label="Current status" value={formatStatus(item.current_status)} />
             <DetailRow label="Requested status" value={formatStatus(item.requested_status)} />
-            <DetailRow label="Actual check-in" value={formatDateTime(item.actual_check_in_at)} />
-            <DetailRow label="Requested check-in" value={formatDateTime(item.requested_check_in_at)} />
-            <DetailRow label="Actual check-out" value={formatDateTime(item.actual_check_out_at)} />
-            <DetailRow label="Requested check-out" value={formatDateTime(item.requested_check_out_at)} />
+            <DetailRow label="Actual check-in" value={formatAttendanceDateTime(item.actual_check_in_at, timeZone)} />
+            <DetailRow label="Requested check-in" value={formatAttendanceDateTime(item.requested_check_in_at, timeZone)} />
+            <DetailRow label="Actual check-out" value={formatAttendanceDateTime(item.actual_check_out_at, timeZone)} />
+            <DetailRow label="Requested check-out" value={formatAttendanceDateTime(item.requested_check_out_at, timeZone)} />
             <DetailRow label="Reason" value={item.reason || "No reason provided."} />
             <DetailRow label="Workflow" value={item.workflow_reference || "Not available"} />
           </div>
@@ -640,7 +630,7 @@ export function AttendanceWorkspace({ invalidMonth, linkedRequest: linkedDetail,
     request: requestAttendance,
     resolveQuery: resolveAttendanceQuery,
     historyHref: attendanceHistoryHref,
-    readHistoryQuery: readAttendanceHistory,
+    readHistoryQuery: readAttendanceHistory, historyRevision: searchParams.toString(),
     onApplied: syncAttendanceControls,
     onUnauthorized,
     fallbackError: "Attendance records could not be updated. The last confirmed period is still shown.",
@@ -651,7 +641,7 @@ export function AttendanceWorkspace({ invalidMonth, linkedRequest: linkedDetail,
     request: requestRegularizations,
     resolveQuery: resolveRegularizationQuery,
     historyHref: regularizationHistoryHref,
-    readHistoryQuery: readRegularizationHistory,
+    readHistoryQuery: readRegularizationHistory, historyRevision: searchParams.toString(),
     onUnauthorized,
     fallbackError: "Correction history could not be updated. The last confirmed results are still shown.",
   });
@@ -670,7 +660,7 @@ export function AttendanceWorkspace({ invalidMonth, linkedRequest: linkedDetail,
   const selectedRequest = clickedRegularization ?? linkedRequest;
   const pending = regularizations.status_counts.pending ?? 0;
   const status = regularizationResource.query.status;
-  const dateTime = (value: string | null) => attendanceTimestamp(value, attendance.timezone);
+  const dateTime = (value: string | null) => formatAttendanceDateTime(value, attendance.timezone);
   const offset = (new Date(`${attendance.period_start}T00:00:00Z`).getUTCDay() + 6) % 7;
   const dayCount = Number(attendance.period_end.slice(8));
   const periodLabel = `${fullMonthNames[Number(attendance.month.slice(5)) - 1]} ${attendance.month.slice(0, 4)}`;
@@ -772,8 +762,8 @@ export function AttendanceWorkspace({ invalidMonth, linkedRequest: linkedDetail,
         {regularizations.total_count > 0 ? <div aria-label="Regularization pagination"><PaginationBar navigationMode="scoped" pending={regularizationResource.isPending} page={regularizations.page} pageSize={regularizations.page_size} totalCount={regularizations.total_count} hasNext={regularizations.has_next} hasPrevious={regularizations.has_previous} firstHref={href({ reg_page: "1", regId: undefined })} lastHref={href({ reg_page: String(Math.max(1, Math.ceil(regularizations.total_count / regularizations.page_size))), regId: undefined })} previousHref={href({ reg_page: String(Math.max(1, regularizations.page - 1)), regId: undefined })} nextHref={href({ reg_page: String(regularizations.page + 1), regId: undefined })} onFirst={() => void regularizationResource.load({ ...regularizationResource.query, page: 1 })} onLast={() => void regularizationResource.load({ ...regularizationResource.query, page: Math.max(1, Math.ceil(regularizations.total_count / regularizations.page_size)) })} onPrevious={() => void regularizationResource.load({ ...regularizationResource.query, page: Math.max(1, regularizations.page - 1) })} onNext={() => void regularizationResource.load({ ...regularizationResource.query, page: regularizations.page + 1 })} /></div> : null}
         </div>
       </WorkspaceStandardPanel>
-      {hydrated && regularizeOpen ? createPortal(<AttendanceRegularizationModal attendanceRecords={eligible} initialRecordId={initialRecordId} isDemo={isDemo} onClose={() => setRegularizeOpen(false)} onSubmitted={() => { setSubmitted(true); setSubmissionToast(true); void refreshRecords(); }} />, document.body) : null}
-      {hydrated && selectedRequest ? createPortal(<AttendanceDetailModal item={selectedRequest} onClose={() => { setDismissedRequestId(selectedRequest.id); setClickedRegularization(null); }} />, document.body) : null}
+      {hydrated && regularizeOpen ? createPortal(<AttendanceRegularizationModal timeZone={attendance.timezone} attendanceRecords={eligible} initialRecordId={initialRecordId} isDemo={isDemo} onClose={() => setRegularizeOpen(false)} onSubmitted={() => { setSubmitted(true); setSubmissionToast(true); void refreshRecords(); }} />, document.body) : null}
+      {hydrated && selectedRequest ? createPortal(<AttendanceDetailModal timeZone={attendance.timezone} item={selectedRequest} onClose={() => { setDismissedRequestId(selectedRequest.id); setClickedRegularization(null); }} />, document.body) : null}
     </main>
   );
 }

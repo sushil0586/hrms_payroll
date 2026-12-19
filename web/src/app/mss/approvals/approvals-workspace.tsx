@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { formatAttendanceDateTime } from "@/lib/ui/attendance-date-time";
 import { formatWorkspaceDate as formatDate, formatWorkspaceDateTime as formatDateTime } from "@/lib/ui/date-time-format";
 import { useCallback, useSyncExternalStore, type MouseEvent } from "react";
 
@@ -374,7 +375,7 @@ function RegularizationApprovalSection({
                         >
                           Select
                         </Link>
-                        <ManagerApprovalReviewAction canDecide={canReviewAttendance} item={item} kind="attendance" onReconcile={onReconcile} state={state} />
+                        <ManagerApprovalReviewAction canDecide={canReviewAttendance} item={item} kind="attendance" timeZone={timeZone} onReconcile={onReconcile} state={state} />
                       </div>
                     </td>
                   </tr>
@@ -420,9 +421,11 @@ function RegularizationApprovalSection({
               <DetailRow label="Attendance Date" value={formatDate(selected.attendance_date, timeZone)} />
               <DetailRow label="Current Status" value={selected.current_status.replace("_", " ")} />
               <DetailRow label="Requested Status" value={selected.requested_status.replace("_", " ")} />
-              <DetailRow label="Actual Check-In" value={formatDateTime(selected.actual_check_in_at, timeZone)} />
-              <DetailRow label="Requested Check-In" value={formatDateTime(selected.requested_check_in_at, timeZone)} />
-              <DetailRow label="Applied At" value={formatDateTime(selected.applied_at, timeZone)} />
+              <DetailRow label="Actual Check-In" value={formatAttendanceDateTime(selected.actual_check_in_at, timeZone)} />
+              <DetailRow label="Requested Check-In" value={formatAttendanceDateTime(selected.requested_check_in_at, timeZone)} />
+              <DetailRow label="Actual Check-Out" value={formatAttendanceDateTime(selected.actual_check_out_at, timeZone)} />
+              <DetailRow label="Requested Check-Out" value={formatAttendanceDateTime(selected.requested_check_out_at, timeZone)} />
+              <DetailRow label="Applied At" value={formatAttendanceDateTime(selected.applied_at, timeZone)} />
               <DetailRow label="Reason" value={selected.reason || "No reason provided."} />
             </div>
             <div className="mss-selected-review-band">
@@ -435,6 +438,7 @@ function RegularizationApprovalSection({
                 canDecide={canReviewAttendance}
                 item={selected}
                 kind="attendance"
+                timeZone={timeZone}
                 onReconcile={onReconcile}
                 state={state}
                 variant="primary"
@@ -531,7 +535,7 @@ function DecisionHistorySection({
             {canApproveLeave ? <PaginationBar navigationMode="document" page={leaveHistory.page} pageSize={leaveHistory.page_size} totalCount={leaveHistory.total_count} hasPrevious={leaveHistory.has_previous} hasNext={leaveHistory.has_next} firstHref={buildHref("/mss/approvals", currentParams, { historyLeavePage: "1" })} previousHref={buildHref("/mss/approvals", currentParams, { historyLeavePage: String(Math.max(1, leaveHistory.page - 1)) })} nextHref={buildHref("/mss/approvals", currentParams, { historyLeavePage: String(leaveHistory.page + 1) })} lastHref={buildHref("/mss/approvals", currentParams, { historyLeavePage: String(Math.max(1, Math.ceil(leaveHistory.total_count / leaveHistory.page_size))) })} /> : null}
             {canReviewAttendance ? <WorkspaceTableScrollRegion className="workspace-table-scroll workspace-table-region" label="Completed attendance decisions">
               <table className="workspace-table" aria-label="Completed attendance decisions"><thead><tr><th>Employee</th><th>Attendance date</th><th>Requested status</th><th>Your decision</th><th>Current status</th><th>Decided</th></tr></thead><tbody>
-                {regularizationHistory.items.map((item) => <tr key={item.id}><td><strong>{item.employee_name}</strong><span className="workspace-table__secondary">{item.employee_code}</span></td><td>{formatDate(item.attendance_date, timeZone)}</td><td>{item.requested_status.replaceAll("_", " ")}</td><td><WorkspaceStatusBadge tone={statusTone(item.decision_action || item.status)}>{(item.decision_action || item.status).replaceAll("_", " ")}</WorkspaceStatusBadge></td><td>{item.status.replaceAll("_", " ")}</td><td>{formatDateTime(item.decision_at || item.resolved_at || item.updated_at, timeZone)}</td></tr>)}
+                {regularizationHistory.items.map((item) => <tr key={item.id}><td><strong>{item.employee_name}</strong><span className="workspace-table__secondary">{item.employee_code}</span></td><td>{formatDate(item.attendance_date, timeZone)}</td><td>{item.requested_status.replaceAll("_", " ")}</td><td><WorkspaceStatusBadge tone={statusTone(item.decision_action || item.status)}>{(item.decision_action || item.status).replaceAll("_", " ")}</WorkspaceStatusBadge></td><td>{item.status.replaceAll("_", " ")}</td><td>{formatAttendanceDateTime(item.decision_at || item.resolved_at || item.updated_at, timeZone)}</td></tr>)}
               </tbody></table>
             </WorkspaceTableScrollRegion> : null}
             {canReviewAttendance ? <PaginationBar navigationMode="document" page={regularizationHistory.page} pageSize={regularizationHistory.page_size} totalCount={regularizationHistory.total_count} hasPrevious={regularizationHistory.has_previous} hasNext={regularizationHistory.has_next} firstHref={buildHref("/mss/approvals", currentParams, { historyAttendancePage: "1" })} previousHref={buildHref("/mss/approvals", currentParams, { historyAttendancePage: String(Math.max(1, regularizationHistory.page - 1)) })} nextHref={buildHref("/mss/approvals", currentParams, { historyAttendancePage: String(regularizationHistory.page + 1) })} lastHref={buildHref("/mss/approvals", currentParams, { historyAttendancePage: String(Math.max(1, Math.ceil(regularizationHistory.total_count / regularizationHistory.page_size))) })} /> : null}
