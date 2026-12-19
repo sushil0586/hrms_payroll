@@ -35,12 +35,19 @@ jobs:
         run: pnpm --dir web typecheck
 
       - name: Web build
+        env:
+          HRMS_API_BASE_URL: http://127.0.0.1:8999/api/v1
+          HRMS_ENABLE_DEMO_DATA: "false"
         run: pnpm --dir web build
 
       - name: Install Playwright Chromium
         run: pnpm --dir web exec playwright install --with-deps chromium
 
       - name: Web browser smoke
+        env:
+          HRMS_API_BASE_URL: http://127.0.0.1:8999/api/v1
+          HRMS_ENABLE_DEMO_DATA: "false"
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3100
         run: pnpm --dir web test:e2e
 
       - name: Upload Playwright report
@@ -56,6 +63,43 @@ jobs:
 
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: hrms_ci
+          POSTGRES_USER: hrms_ci
+          POSTGRES_PASSWORD: hrms_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hrms_ci -d hrms_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.base
+      DJANGO_SECRET_KEY: ci-base-secret
+      DJANGO_ALLOWED_HOSTS: testserver,localhost,127.0.0.1
+      POSTGRES_DB: hrms_ci
+      POSTGRES_USER: hrms_ci
+      POSTGRES_PASSWORD: hrms_ci_password
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      REDIS_URL: redis://127.0.0.1:6379/0
+      DJANGO_EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+      HRMS_NOTIFICATION_PROCESSOR_ENABLED: "false"
+      HRMS_PAYROLL_PROVIDER_WORKER_ENABLED: "false"
+      HRMS_PAYROLL_LIVE_RAILS_ENABLED: "false"
 
     steps:
       - name: Checkout
@@ -74,14 +118,10 @@ jobs:
 
       - name: Django check
         working-directory: backend
-        env:
-          DJANGO_DB_ENGINE: django.db.backends.sqlite3
         run: python manage.py check
 
       - name: Backend tests
         working-directory: backend
-        env:
-          DJANGO_DB_ENGINE: django.db.backends.sqlite3
         run: pytest -q
 
   backend-production-like:
